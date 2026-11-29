@@ -34,6 +34,7 @@ import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -243,11 +244,11 @@ class AccountDeletionPersistenceTest {
         when(personal.clean(any())).thenReturn(true);
         when(personal.cleanObjects(any())).thenReturn(true);
 
-        // 실행: 한 단계 PENDING은 요청 전체를 완료시키지 않는다.
+        // 실행: 두 번의 배치 시작 전에 해당 작업의 대기 단계만 실행 가능하게 만든다.
+        makePendingStepsDue(request.operationId());
         worker.process(request.operationId());
         assertThat(store.operation(request.operationId(), false).orElseThrow().status()).isEqualTo("PENDING");
-        jdbc.update("update account_deletion_step set next_attempt_at=?",
-                java.sql.Timestamp.from(Instant.now().minusSeconds(1)));
+        makePendingStepsDue(request.operationId());
         worker.process(request.operationId());
 
         // 검증: 성공한 CHAT은 재전송하지 않고 작업 이메일을 완료 후 제거한다.
@@ -291,20 +292,27 @@ class AccountDeletionPersistenceTest {
         // 준비
         User user = user(false);
         String operation = UUID.randomUUID().toString();
+        Instant createdAt = Instant.parse("2026-10-23T00:00:00.123456Z");
         new TransactionTemplate(manager).executeWithoutResult(status
-                -> store.create(operation, user.getId(), DeletionTokens.issue(), user.getEmail(), Instant.now()));
-        assertThat(store.claim(operation, "CHAT", "first", Instant.now())).isTrue();
-        jdbc.update("update account_deletion_step set next_attempt_at=?",
-                java.sql.Timestamp.from(Instant.now().minusSeconds(1)));
-        assertThat(store.claim(operation, "CHAT", "second", Instant.now())).isTrue();
+                -> store.create(operation, user.getId(), DeletionTokens.issue(), user.getEmail(), createdAt));
+        assertThat(store.claim(operation, "CHAT", "first", createdAt)).isTrue();
+        Instant afterLeaseExpiry = createdAt.plusSeconds(91);
+        assertThat(store.claim(operation, "CHAT", "second", afterLeaseExpiry)).isTrue();
 
         // 실행
-        store.finish(operation, "CHAT", "first", true, Instant.now());
+        store.finish(operation, "CHAT", "first", true, afterLeaseExpiry);
 
         // 검증
         assertThat(store.remaining(operation)).contains("CHAT");
-        store.finish(operation, "CHAT", "second", true, Instant.now());
+        store.finish(operation, "CHAT", "second", true, afterLeaseExpiry);
         assertThat(store.remaining(operation)).doesNotContain("CHAT");
+    }
+
+    // DB 컬럼 정밀도에서 반올림되지 않는 과거 시각으로 이 작업의 대기 단계를 연다.
+    private void makePendingStepsDue(String operationId) {
+        Instant due = Instant.now().truncatedTo(ChronoUnit.SECONDS).minusSeconds(1);
+        jdbc.update("update account_deletion_step set next_attempt_at=? where operation_id=? and status='PENDING'",
+                java.sql.Timestamp.from(due), operationId);
     }
 
     private User user(boolean linked) {

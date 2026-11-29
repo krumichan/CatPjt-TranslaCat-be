@@ -121,6 +121,7 @@ tasks.named('processResources') {
 }
 
 tasks.named('bootJar') {
+    mainClass = 'jp.co.translacat.TranslacatApplication'
     // 기존 build 출력에 복사본이 남아도 배포 가능한 boot JAR에 재포함하지 않는다.
     exclude 'application-local.properties', 'BOOT-INF/classes/application-local.properties'
 }

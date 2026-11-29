@@ -3,7 +3,6 @@ package jp.co.translacat.domain.documenttranslation;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jp.co.translacat.global.security.UserPrincipal;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.CacheControl;
@@ -53,7 +52,7 @@ public class DocumentTranslationController {
 
     /** Office 파일 하나를 요청 본문에서 읽어 소유자의 작업으로 접수한다. */
     @PostMapping(consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
-    public ResponseEntity<JobResponse> submit(@AuthenticationPrincipal UserPrincipal principal,
+    public ResponseEntity<JobResponse> submit(@AuthenticationPrincipal(expression = "id") Long ownerId,
             @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestParam(name = "format", required = false) String format,
             @RequestParam(name = "sourceLanguage", required = false) String source,
@@ -74,7 +73,7 @@ public class DocumentTranslationController {
         }
         long deadline = System.nanoTime() + DocumentTranslationService.TRANSFER_NANOS;
         try (var input = request.getInputStream()) {
-            return accepted(service.submit(principal.getId(), uuid(idempotencyKey), input, format, source, target,
+            return accepted(service.submit(ownerId, uuid(idempotencyKey), input, format, source, target,
                     deadline));
         } catch (IOException disconnected) {
             throw new DocumentTranslationException(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE");
@@ -85,33 +84,33 @@ public class DocumentTranslationController {
 
     /** 인증한 계정이 소유한 단일 작업의 현재 상태를 반환한다. */
     @GetMapping("/{jobId}")
-    public ResponseEntity<JobResponse> get(@AuthenticationPrincipal UserPrincipal principal,
+    public ResponseEntity<JobResponse> get(@AuthenticationPrincipal(expression = "id") Long ownerId,
             @PathVariable String jobId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(view(service.get(principal.getId(), uuid(jobId))));
+                .body(view(service.get(ownerId, uuid(jobId))));
     }
 
     /** 진행 작업에 취소를 요청하고 확정 상태에 따라 200 또는 202를 반환한다. */
     @PostMapping("/{jobId}/cancel")
-    public ResponseEntity<JobResponse> cancel(@AuthenticationPrincipal UserPrincipal principal,
+    public ResponseEntity<JobResponse> cancel(@AuthenticationPrincipal(expression = "id") Long ownerId,
             @PathVariable String jobId) {
-        JobResponse response = view(service.cancel(principal.getId(), uuid(jobId)));
+        JobResponse response = view(service.cancel(ownerId, uuid(jobId)));
         var status = response.status().equals("CANCELLED") ? HttpStatus.OK : HttpStatus.ACCEPTED;
         return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(response);
     }
 
     /** 기존 재시도 URL에는 원본을 다시 올려야 한다는 상태를 반환한다. */
     @PostMapping("/{jobId}/retry")
-    public ResponseEntity<JobResponse> retry(@AuthenticationPrincipal UserPrincipal principal,
+    public ResponseEntity<JobResponse> retry(@AuthenticationPrincipal(expression = "id") Long ownerId,
             @PathVariable String jobId, @RequestHeader(name = "Idempotency-Key", required = false) String key) {
         uuid(key);
-        service.get(principal.getId(), uuid(jobId));
+        service.get(ownerId, uuid(jobId));
         throw new DocumentTranslationException(HttpStatus.GONE, "FILE_EXPIRED");
     }
 
     /** 소유자의 첫 전체 GET에 현재 응답용 메모리 사본을 보내고 다시 열 수 없는 파일은 정리한다. */
     @GetMapping("/{jobId}/download")
-    public void download(@AuthenticationPrincipal UserPrincipal principal, @PathVariable String jobId,
+    public void download(@AuthenticationPrincipal(expression = "id") Long ownerId, @PathVariable String jobId,
             HttpServletRequest request, HttpServletResponse response) {
         // 사전 확인과 부분 요청이 일회 수령 기회를 먼저 사용하지 않도록 한다.
         if (!"GET".equals(request.getMethod())) {
@@ -132,7 +131,7 @@ public class DocumentTranslationController {
         }
         long deadline = System.nanoTime() + DocumentTranslationService.TRANSFER_NANOS;
         try {
-            var file = service.download(principal.getId(), uuid(jobId));
+            var file = service.download(ownerId, uuid(jobId));
             response.setContentType(downloadMime(file.format()));
             response.setContentLengthLong(file.content().length);
             var name = ContentDisposition.attachment().filename(file.fileName(), StandardCharsets.UTF_8).build();

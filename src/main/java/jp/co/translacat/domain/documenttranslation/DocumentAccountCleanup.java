@@ -78,16 +78,7 @@ final class DocumentAccountCleanup implements AccountDeletionDomainCleanup {
         }
 
         long owner = operation.userId();
-        // 이미 시작된 작업의 임대를 먼저 차단한다. 그 이후에는 기존 객체만 정리 대상으로 남는다.
-        transactions.executeWithoutResult(status -> {
-            requireDeletion(owner);
-            jdbc.update("""
-                    UPDATE document_translation_job
-                    SET status='CANCELLED', lease_token=NULL, lease_until=NULL,
-                        updated_at=UTC_TIMESTAMP(6), finished_at=UTC_TIMESTAMP(6)
-                    WHERE owner_id=? AND status IN ('QUEUED','VALIDATING','TRANSLATING','REPACKING','CANCELLING')
-                    """, owner);
-        });
+        fenceJobs(owner);
 
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         // 파일을 여는 동안 DB 잠금을 보유하지 않는다. 확인된 삭제만 다음 재시도에서 제외한다.
@@ -158,8 +149,21 @@ final class DocumentAccountCleanup implements AccountDeletionDomainCleanup {
         return rows != 0;
     }
 
-    // 이 계정의 작업별 공간만 지우며, 실제 전송 중이면 스트림의 닫힘까지 완료를 보류한다.
-    private boolean discardTransient(long owner, long deadline) throws IOException {
+    // 탈퇴 상태를 잠근 상태에서 기존 작업과 재접수를 분리하고, 열린 작업 임대를 차단한다.
+    void fenceJobs(long owner) {
+        transactions.executeWithoutResult(status -> {
+            requireDeletion(owner);
+            jdbc.update("""
+                    UPDATE document_translation_job
+                    SET status='CANCELLED', lease_token=NULL, lease_until=NULL,
+                        updated_at=UTC_TIMESTAMP(6), finished_at=UTC_TIMESTAMP(6)
+                    WHERE owner_id=? AND status IN ('QUEUED','VALIDATING','TRANSLATING','REPACKING','CANCELLING')
+                    """, owner);
+        });
+    }
+
+    // 소유 프로세스에서만 실제 파일을 지운다. 전송 중이면 다음 회수까지 참조를 보존한다.
+    boolean discardTransient(long owner, long deadline) throws IOException {
         List<UUID> jobs = localWorkspaces(owner);
         if (jobs.isEmpty()) {
             return true;

@@ -197,6 +197,28 @@ public class JWTService {
         return claims.get(KEY_ID, Long.class);
     }
 
+    /** 서명 검증만 끝난 access 클레임이다. 호출자는 활성 계정과 세션까지 확인해야 한다. */
+    public record VerifiedAccessIdentity(Long id, String email, String sessionId) {
+    }
+
+    /**
+     * 기존 서명, 만료 및 access 용도 검증을 재사용하고 JDBC 조회에 필요한 값만 반환한다.
+     *
+     * @param token HTTP Bearer 접두사를 뺀 사용자 토큰
+     * @return 계정과 세션을 확인하기 위한 서명된 식별자
+     * @throws JwtException access 토큰의 용도나 식별자가 유효하지 않을 때
+     */
+    public VerifiedAccessIdentity verifySignedAccessIdentity(String token) {
+        Claims claims = extractAllClaims(token);
+        Long id = claims.get(KEY_ID, Long.class);
+        String email = claims.getSubject();
+        if (!isAccessToken(claims) || claims.getExpiration() == null || id == null || id <= 0
+                || email == null || email.isEmpty()) {
+            throw new JwtException("Access token required");
+        }
+        return new VerifiedAccessIdentity(id, email, sessionId(claims));
+    }
+
     public String getSessionId(String token) {
         return sessionId(extractAllClaims(token));
     }

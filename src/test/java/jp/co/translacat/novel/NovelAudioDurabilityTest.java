@@ -14,6 +14,9 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -51,7 +54,14 @@ class NovelAudioDurabilityTest {
         source = new SentenceSegmenter().segment(key, "題", List.of("猫。犬。"), null, null);
         when(query.requireCurrentRevision(eq(key), anyString())).thenReturn(source);
         when(ai.speechModel()).thenReturn("gpt-4o-mini-tts-2025-12-15");
-        byte[] wav = new byte[44];
+        when(ai.synthesize(anyString(), anyString(), anyString(), anyString(), anyLong()))
+                .thenReturn(new NovelPorts.Speech(Base64.getEncoder().encodeToString(wavFixture(0)), "audio/wav", 1.0,
+                        "openai", "gpt-4o-mini-tts-2025-12-15"));
+    }
+
+    // 같은 서명을 유지하면서 바이트 길이를 달리해 보이스별 자산을 구분한다.
+    private static byte[] wavFixture(int padding) {
+        byte[] wav = new byte[44 + padding];
         wav[0] = 'R';
         wav[1] = 'I';
         wav[2] = 'F';
@@ -60,14 +70,103 @@ class NovelAudioDurabilityTest {
         wav[9] = 'A';
         wav[10] = 'V';
         wav[11] = 'E';
-        when(ai.synthesize(anyString(), anyString(), anyString(), anyString(), anyLong()))
-                .thenReturn(new NovelPorts.Speech(Base64.getEncoder().encodeToString(wav), "audio/wav", 1.0, "openai",
-                        "gpt-4o-mini-tts-2025-12-15"));
+        return wav;
     }
 
     @AfterEach
     void finish() {
         scheduler.close();
+    }
+
+    /** 24 kHz mono PCM 프레임을 담은 실제 RIFF 파일로 준비 경로를 검증한다. */
+    private static String preparedWave() {
+        int frames = 2400;
+        ByteBuffer wav = ByteBuffer.allocate(44 + frames * 2).order(ByteOrder.LITTLE_ENDIAN);
+        wav.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + frames * 2);
+        wav.put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short) 1).putShort((short) 1);
+        wav.putInt(24000).putInt(48000).putShort((short) 2).putShort((short) 16);
+        wav.put("data".getBytes(StandardCharsets.US_ASCII)).putInt(frames * 2);
+        return Base64.getEncoder().encodeToString(wav.array());
+    }
+
+    @Test
+    void preparedOriginalResumesAndPlaysFromDurableAssetsWithoutProviderCalls() {
+        // 준비: 원문 계획에서 첫 문장만 저장한 다음 새 서비스로 나머지 작업을 이어간다.
+        when(query.source(key)).thenReturn(source);
+        var initial = service().preparationPlan(key, 7, "qwen-prepared-01");
+        var first = initial.parts().getFirst();
+        var upload = new NovelAudioService.PreparedUpload(source.revision(), first.segmentId(), first.partIndex(),
+                "qwen-prepared-01", first.textSha256(), preparedWave());
+        assertThatThrownBy(() -> service().synthesize(key, 7, source.revision(), first.segmentId(), "ja", 0, "ko",
+                                   "qwen-prepared-01"))
+                .isInstanceOfSatisfying(NovelProblem.class,
+                        error -> assertThat(error.code()).isEqualTo("NOVEL_QWEN_AUDIO_NOT_PREPARED"));
+        assertThat(service().savePrepared(key, 7, upload).identity()).isEqualTo(first.identity());
+
+        // 실행: 다시 제출해도 저장 자산은 하나이며 브라우저의 기존 음성 응답으로 읽을 수 있다.
+        var resumed = service();
+        var plan = resumed.preparationPlan(key, 7, "qwen-prepared-01");
+        assertThat(plan.parts()).extracting(NovelAudioService.PreparedPart::ready).containsExactly(true, false);
+        assertThat(resumed.savePrepared(key, 7, upload).cacheDisposition()).isEqualTo("HIT");
+        var playback = resumed.synthesize(key, 7, source.revision(), first.segmentId(), "ja", 0, "ko",
+                "qwen-prepared-01");
+
+        // 검증: 준비된 보이스는 원문에만 적용하며 저장한 바이트를 그대로 읽는다.
+        assertThat(playback.provider()).isEqualTo("qwen");
+        assertThat(playback.cacheDisposition()).isEqualTo("HIT");
+        assertThat(playback.audioBase64()).isEqualTo(upload.audioBase64());
+        assertThat(playback.durationSeconds()).isEqualTo(0.1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM novel_audio_asset", Integer.class)).isEqualTo(1);
+        verifyNoInteractions(ai);
+    }
+
+    @Test
+    void publishesOnlyCompleteSharedOpusAndReusesItAcrossAccounts() throws Exception {
+        // 준비: 패딩을 포함한 코드 3 모노 프레임이 있는 24 kbps 무음 파일로 검증한다.
+        when(query.source(key)).thenReturn(source);
+        byte[] opus;
+        try (var fixture = new ClassPathResource("novel-opus-silence-24kbps.ogg").getInputStream()) {
+            opus = fixture.readAllBytes();
+        }
+        String base64 = Base64.getEncoder().encodeToString(opus);
+        String voice = "qwen-prepared-01";
+        var firstService = service();
+        var plan = firstService.preparationPlan(key, 7, voice, "audio/ogg");
+        assertThat(plan.published()).isFalse();
+        var first = plan.parts().getFirst();
+        var second = plan.parts().getLast();
+        var firstUpload = new NovelAudioService.PreparedUpload(source.revision(), first.segmentId(),
+                first.partIndex(), voice, first.textSha256(), base64, "audio/ogg");
+        var secondUpload = new NovelAudioService.PreparedUpload(source.revision(), second.segmentId(),
+                second.partIndex(), voice, second.textSha256(), base64, "audio/ogg");
+
+        // 실행: 하나만 저장한 회차는 공개되지 않고, 서비스 재시작 뒤 남은 조각을 올려 공개한다.
+        assertThat(firstService.savePrepared(key, 7, firstUpload).identity()).isEqualTo(first.identity());
+        assertThatThrownBy(() -> firstService.publishPrepared(key, 7, source.revision(), voice))
+                .hasMessage("NOVEL_QWEN_AUDIO_NOT_PREPARED");
+        assertThatThrownBy(() -> firstService.synthesize(key, 9, source.revision(), first.segmentId(), "ja", 0,
+                "ko", voice)).hasMessage("NOVEL_QWEN_AUDIO_NOT_PREPARED");
+        var resumed = service();
+        assertThat(resumed.preparationPlan(key, 8, voice, "audio/ogg").parts().getFirst())
+                .isEqualTo(new NovelAudioService.PreparedPart(first.segmentId(), first.partIndex(), first.text(),
+                        first.textSha256(), first.identity(), true));
+        assertThat(resumed.savePrepared(key, 8, firstUpload).cacheDisposition()).isEqualTo("HIT");
+        resumed.savePrepared(key, 8, secondUpload);
+        resumed.publishPrepared(key, 8, source.revision(), voice);
+        resumed.publishPrepared(key, 7, source.revision(), voice);
+
+        // 검증: 다른 계정이 재시작 뒤에도 R2 바이트를 공유하고 개인 목록이나 AI에는 접근하지 않는다.
+        var shared = service().synthesize(key, 9, source.revision(), first.segmentId(), "ja", 0, "ko");
+        assertThat(shared.contentType()).isEqualTo("audio/ogg");
+        assertThat(shared.durationSeconds()).isEqualTo(0.1);
+        assertThat(shared.audioBase64()).isEqualTo(base64);
+        assertThat(shared.cacheDisposition()).isEqualTo("HIT");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM novel_shared_audio_publication", Integer.class))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM novel_audio_asset WHERE actor_id=0 AND audio_format='ogg'",
+                Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM novel_audio_segment_link", Integer.class)).isZero();
+        verifyNoInteractions(ai);
     }
 
     @Test
@@ -177,6 +276,7 @@ class NovelAudioDurabilityTest {
 
     private static final class MemoryObjects implements NovelAudioObjectStore {
         private final Map<String, byte[]> content = new ConcurrentHashMap<>();
+        private final Map<String, String> contentTypes = new ConcurrentHashMap<>();
         private final AtomicBoolean failNextPut = new AtomicBoolean();
         private final AtomicBoolean failReads = new AtomicBoolean();
         private boolean returnPutEtag;
@@ -187,6 +287,7 @@ class NovelAudioDurabilityTest {
                 throw unavailable();
             try {
                 content.put(key, Files.readAllBytes(file));
+                contentTypes.put(key, type);
             } catch (Exception failure) {
                 throw unavailable();
             }
@@ -211,7 +312,7 @@ class NovelAudioDurabilityTest {
             byte[] bytes = content.get(key);
             if (bytes == null)
                 throw new Missing();
-            return new ObjectInfo(bytes.length, sha(bytes), "audio/wav");
+            return new ObjectInfo(bytes.length, sha(bytes), contentTypes.get(key));
         }
 
         @Override
@@ -221,7 +322,7 @@ class NovelAudioDurabilityTest {
             byte[] bytes = content.get(key);
             if (bytes == null)
                 throw new Missing();
-            return new ObjectData(bytes, "audio/wav");
+            return new ObjectData(bytes, contentTypes.get(key));
         }
 
         private static NovelProblem unavailable() {

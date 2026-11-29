@@ -10,6 +10,9 @@ import jp.co.translacat.novel.infrastructure.persistence.NovelAudioAssetStore.As
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioSystem;
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,10 +29,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
-/** 명시 재생에서만 현재 문장·part를 생성하고 BE DB/R2 자산을 영속 재사용한다. */
+/** 명시 재생과 관리자 사전 준비를 동일한 BE DB/R2 음성 자산으로 연결한다. */
 @Service
 public class NovelAudioService {
     public static final String POLICY_VERSION = "pronunciation-plain-v1-marin-normal";
+    private static final String PUBLISHED_VOICE = "qwen-prepared-01";
+    private static final String QWEN_MODEL = "qwen3-tts-0.6b-base-int4";
+    private static final String JAPANESE = "ja";
     private static final int MAX_AUDIO_BYTES = 5_000_000;
     private static final long LEASE_MILLIS = 60_000;
 
@@ -60,7 +66,21 @@ public class NovelAudioService {
             String audioBase64, String contentType, Double durationSeconds, String provider, String model,
             String audioPolicyVersion, String traceId, String cacheDisposition, Map<String, Object> timings) {}
 
+    public record PreparedPlan(String revision, List<PreparedPart> parts, boolean published) {}
+    public record PreparedPart(String segmentId, int partIndex, String text, String textSha256, String identity,
+            boolean ready) {}
+    public record PreparedUpload(String revision, String segmentId, int partIndex, String voice, String textSha256,
+            String audioBase64, String contentType) {
+        public PreparedUpload(String revision, String segmentId, int partIndex, String voice, String textSha256,
+                String audioBase64) {
+            this(revision, segmentId, partIndex, voice, textSha256, audioBase64, null);
+        }
+    }
+    public record PreparedResult(String identity, String cacheDisposition) {}
+
     private record Obtained(Asset asset, byte[] bytes, String disposition) {}
+    private record InputPart(String text, String hash, String identity) {}
+    private record VoiceProfile(String voice, String provider, String model, String policy) {}
     private record Persisted(Obtained value, NovelProblem failure) {
         Obtained requireValue() {
             if (failure != null)
@@ -76,6 +96,12 @@ public class NovelAudioService {
 
     public Audio synthesize(EpisodeKey key, long actor, String revision, String segmentId, String language,
             int partIndex, String targetLanguage) {
+        return synthesize(key, actor, revision, segmentId, language, partIndex, targetLanguage, null);
+    }
+
+    /** 세그먼트와 보이스에 해당하는 오디오를 R2에서 재사용하거나 명시 요청으로 합성한다. */
+    public Audio synthesize(EpisodeKey key, long actor, String revision, String segmentId, String language,
+            int partIndex, String targetLanguage, String voice) {
         assets.withActiveActor(actor, () -> null);
         String target = jp.co.translacat.novel.domain.NovelTargetLanguage.normalize(targetLanguage);
         long started = System.nanoTime();
@@ -108,21 +134,269 @@ public class NovelAudioService {
             throw new NovelProblem("AUDIO_PART_INVALID", 400);
 
         // 회차 revision·재생 속도는 음성을 바꾸지 않는다. 동일 actor의 바뀌지 않은 문장은 재사용한다.
-        String spoken = parts.get(partIndex);
-        String textHash = SentenceSegmenter.hash(spoken);
-        String identity = SentenceSegmenter.hash(String.join("|", key.value(), Long.toString(actor), language,
-                Integer.toString(partIndex), textHash, POLICY_VERSION, ai.speechModel(), "wav"));
-        Obtained result = getOrCreate(identity, key.value(), actor, language, partIndex, spoken, textHash, traceId);
-        assets.link(key.value(), revision, actor, segmentId, language, partIndex, result.asset().id(), translationKey);
+        // 운영 플레이어의 기본 요청은 현재 원문에 공개된 준비 음성이 있을 때만 공유 음성을 사용한다.
+        boolean publishedDefault = voice == null && JAPANESE.equals(language)
+                && assets.sharedPublished(key.value(), source.revision(), PUBLISHED_VOICE);
+        String requestedVoice = publishedDefault ? PUBLISHED_VOICE : voice;
+        VoiceProfile profile = resolveVoice(requestedVoice == null ? "marin" : requestedVoice, language);
+        InputPart input = identify(key, actor, language, partIndex, parts.get(partIndex), profile);
+        Obtained result;
+        if ("qwen".equals(profile.provider())) {
+            var shared = identifyShared(key, partIndex, input.text(), profile);
+            result = (publishedDefault || assets.sharedPublished(key.value(), source.revision(), profile.voice()))
+                    ? preparedIfPresent(shared.identity()) : null;
+            if (result == null) {
+                result = preparedOnly(input.identity());
+            }
+        } else {
+            result = getOrCreate(input.identity(), key.value(), actor, language, partIndex, input.text(), input.hash(),
+                    traceId, profile);
+        }
+        if (result.asset().actor() != NovelAudioAssetStore.SHARED_AUDIO_OWNER) {
+            assets.link(key.value(), revision, actor, segmentId, language, partIndex, result.asset().id(), translationKey);
+        }
 
         return new Audio(revision, segmentId, language, partIndex, parts.size(),
                 Base64.getEncoder().encodeToString(result.bytes()), result.asset().contentType(),
-                result.asset().duration(), "openai", result.asset().model(), POLICY_VERSION + "|" + ai.speechModel(),
+                result.asset().duration(), profile.provider(), result.asset().model(),
+                profile.policy() + "|" + profile.model(),
                 traceId, result.disposition(), Map.of("requestMs", RequestTrace.elapsed(started)));
     }
 
+    /** 해당 회차의 일본어 본문을 재생 순서와 동일한 단위로 반환한다. */
+    public PreparedPlan preparationPlan(EpisodeKey key, long actor, String voice) {
+        return preparationPlan(key, actor, voice, null);
+    }
+
+    /** 준비 형식에 맞는 공유 또는 개인 자산의 현재 보유 여부를 반환한다. */
+    public PreparedPlan preparationPlan(EpisodeKey key, long actor, String voice, String contentType) {
+        VoiceProfile profile = preparedProfile(voice, JAPANESE);
+        boolean shared = sharedPreparedFormat(contentType);
+        assets.withActiveActor(actor, () -> null);
+        SourceEpisode source = query.source(key);
+
+        List<PreparedPart> plan = new ArrayList<>();
+        for (var segment : source.segments()) {
+            if (SourceText.isBlank(segment.plainJa())) {
+                continue;
+            }
+            List<String> parts = speechParts(segment.plainJa());
+            for (int index = 0; index < parts.size(); index++) {
+                String text = parts.get(index);
+                InputPart part = shared ? identifyShared(key, index, text, profile)
+                        : identify(key, actor, JAPANESE, index, text, profile);
+                boolean ready = assets.find(part.identity()).filter(asset -> "READY".equals(asset.state())).isPresent();
+                plan.add(new PreparedPart(segment.id(), index, part.text(), part.hash(), part.identity(), ready));
+            }
+        }
+        boolean published = shared && assets.sharedPublished(key.value(), source.revision(), voice);
+        return new PreparedPlan(source.revision(), List.copyOf(plan), published);
+    }
+
+    /** 모든 일본어 음성 조각의 R2 저장을 검증한 회차만 공유 재생으로 공개한다. */
+    public void publishPrepared(EpisodeKey key, long actor, String revision, String voice) {
+        assets.withActiveActor(actor, () -> null);
+        VoiceProfile profile = preparedProfile(voice, JAPANESE);
+        SourceEpisode source = query.requireCurrentRevision(key, revision);
+        if (assets.sharedPublished(key.value(), revision, voice)) {
+            return;
+        }
+
+        // 문장마다 필요한 part를 확인하되, 동일한 음성 조각은 한 번만 검증한다.
+        var checked = new java.util.HashSet<String>();
+        for (var segment : source.segments()) {
+            if (SourceText.isBlank(segment.plainJa())) {
+                continue;
+            }
+            List<String> parts = speechParts(segment.plainJa());
+            for (int index = 0; index < parts.size(); index++) {
+                String identity = identifyShared(key, index, parts.get(index), profile).identity();
+                if (checked.add(identity)) {
+                    verifyPreparedObject(identity);
+                }
+            }
+        }
+        if (checked.isEmpty()) {
+            throw new NovelProblem("NOVEL_QWEN_AUDIO_NOT_PREPARED", 409);
+        }
+
+        // R2 조회 중 원문 버전이 바뀌면 이전 버전의 완료 응답을 확정하지 않는다.
+        query.requireCurrentRevision(key, revision);
+        assets.publishShared(key.value(), revision, voice);
+    }
+
+    // 저장된 크기·체크섬·미디어 유형을 확인하고, 사라진 조각은 재제출 대상으로 되돌린다.
+    private void verifyPreparedObject(String identity) {
+        var asset = assets.find(identity).filter(row -> "READY".equals(row.state()))
+                .orElseThrow(() -> new NovelProblem("NOVEL_QWEN_AUDIO_NOT_PREPARED", 409));
+        try {
+            verifyObject(asset);
+        } catch (NovelAudioObjectStore.Missing missing) {
+            assets.missing(asset);
+            throw new NovelProblem("NOVEL_QWEN_AUDIO_NOT_PREPARED", 409);
+        }
+    }
+
+    /** 현재 원문과 일치하는 Qwen 음성을 기존 음성 저장·복구 경로에 제출한다. */
+    public PreparedResult savePrepared(EpisodeKey key, long actor, PreparedUpload upload) {
+        VoiceProfile profile = preparedProfile(upload.voice(), JAPANESE);
+        boolean shared = sharedPreparedFormat(upload.contentType());
+        assets.withActiveActor(actor, () -> null);
+        SourceEpisode source = query.requireCurrentRevision(key, upload.revision());
+        var segment = source.segments().stream().filter(item -> item.id().equals(upload.segmentId())).findFirst()
+                .orElseThrow(() -> new NovelProblem("SEGMENT_NOT_FOUND", 404));
+        List<String> parts = speechParts(segment.plainJa());
+        if (upload.partIndex() < 0 || upload.partIndex() >= parts.size()) {
+            throw new NovelProblem("AUDIO_PART_INVALID", 400);
+        }
+        String text = parts.get(upload.partIndex());
+        var input = shared ? identifyShared(key, upload.partIndex(), text, profile)
+                : identify(key, actor, JAPANESE, upload.partIndex(), text, profile);
+        if (!input.hash().equals(upload.textSha256())) {
+            throw new NovelProblem("AUDIO_PREPARATION_TEXT_CHANGED", 409);
+        }
+
+        // 플레이어와 동일한 키를 사용한다. 완료된 제출은 기존 바이트를 유지하며 진행 중 소유자를 보호한다.
+        Obtained result = preparedIfPresent(input.identity());
+        if (result == null) {
+            var speech = shared ? preparedOpus(upload.audioBase64(), profile) : preparedWave(upload.audioBase64(), profile);
+            var claim = shared
+                    ? assets.claimSharedOpus(input.identity(), key.value(), upload.partIndex(), input.hash(),
+                            profile.model(), profile.policy(), LEASE_MILLIS, profile.voice())
+                    : assets.claimPrepared(input.identity(), key.value(), actor, upload.partIndex(), input.hash(),
+                            profile.model(), profile.policy(), LEASE_MILLIS, profile.voice());
+            if (!claim.owner()) {
+                result = preparedOnly(input.identity());
+            } else if ("UPLOADING".equals(claim.asset().state())) {
+                result = recoverUpload(claim.asset());
+            } else {
+                result = persistGenerated(claim.asset(), speech);
+            }
+        }
+        if (!shared) {
+            assets.link(key.value(), upload.revision(), actor, segment.id(), JAPANESE, upload.partIndex(),
+                    result.asset().id(), null);
+        }
+        return new PreparedResult(input.identity(), result.disposition());
+    }
+
+    // 플랫폼·회차, 사용자, 원문과 모델 정책을 동일하게 묶어 준비와 재생의 캐시 키를 고정한다.
+    private static InputPart identify(EpisodeKey key, long actor, String language, int partIndex, String spoken,
+            VoiceProfile profile) {
+        String textHash = SentenceSegmenter.hash(spoken);
+        String identity = SentenceSegmenter.hash(String.join("|", key.value(), Long.toString(actor), language,
+                Integer.toString(partIndex), textHash, profile.policy(), profile.model(), "wav"));
+        return new InputPart(spoken, textHash, identity);
+    }
+
+    // 공개용 원문 음성은 작품·회차·원문과 보이스 정책으로 식별해 계정 사이에서 재사용한다.
+    private static InputPart identifyShared(EpisodeKey key, int partIndex, String spoken, VoiceProfile profile) {
+        String textHash = SentenceSegmenter.hash(spoken);
+        String identity = SentenceSegmenter.hash(String.join("|", key.value(), "shared-audio", JAPANESE,
+                Integer.toString(partIndex), textHash, profile.policy(), profile.model(), "opus-24k-v1"));
+        return new InputPart(spoken, textHash, identity);
+    }
+
+    // 준비 음성 재생은 R2 읽기만 수행한다. 404는 다음 준비 작업에서만 다시 쓸 수 있도록 기록한다.
+    private Obtained preparedOnly(String identity) {
+        Obtained result = preparedIfPresent(identity);
+        if (result == null) {
+            throw new NovelProblem("NOVEL_QWEN_AUDIO_NOT_PREPARED", 409);
+        }
+        return result;
+    }
+
+    // 준비된 자산만 읽는다. R2 404는 저장 복구 대상으로 기록하고, 저장소 장애는 호출자에게 전달한다.
+    private Obtained preparedIfPresent(String identity) {
+        var asset = assets.find(identity).filter(row -> "READY".equals(row.state())).orElse(null);
+        return asset == null ? null : readIfPresent(asset);
+    }
+
+    // 기존 요청에서 생략한 형식은 개인 WAV로 처리하며, 공개 준비에는 검증된 Ogg 형식만 허용한다.
+    private static boolean sharedPreparedFormat(String contentType) {
+        if (contentType == null || "audio/wav".equals(contentType)) {
+            return false;
+        }
+        if (NovelPreparedOpus.CONTENT_TYPE.equals(contentType)) {
+            return true;
+        }
+        throw new NovelProblem("AUDIO_PREPARATION_FORMAT_INVALID", 422);
+    }
+
+    // 공개 음성의 길이는 제출자의 값 대신 파일의 Ogg 샘플 위치에서 계산한다.
+    private static NovelPorts.Speech preparedOpus(String base64, VoiceProfile profile) {
+        try {
+            if (base64 == null || base64.length() > 6_700_000) {
+                throw new IllegalArgumentException("Opus size");
+            }
+            byte[] bytes = Base64.getDecoder().decode(base64);
+            if (bytes.length > MAX_AUDIO_BYTES) {
+                throw new IllegalArgumentException("Opus size");
+            }
+            return new NovelPorts.Speech(base64, NovelPreparedOpus.CONTENT_TYPE, NovelPreparedOpus.duration(bytes),
+                    profile.provider(), profile.model());
+        } catch (IllegalArgumentException failure) {
+            throw new NovelProblem("AUDIO_PREPARATION_OPUS_INVALID", 422);
+        }
+    }
+
+    private Obtained readIfPresent(Asset asset) {
+        try {
+            return read(asset, "HIT");
+        } catch (NovelAudioObjectStore.Missing missing) {
+            assets.missing(asset);
+            return null;
+        }
+    }
+
+    // 파일 헤더와 PCM 프레임을 모두 확인하고 실제 파일에서 재생 시간을 계산한다.
+    private static NovelPorts.Speech preparedWave(String base64, VoiceProfile profile) {
+        try {
+            if (base64 == null || base64.length() > 6_700_000) {
+                throw new IllegalArgumentException("WAV size");
+            }
+            var payload = new NovelPorts.Speech(base64, "audio/wav", null, profile.provider(), profile.model());
+            byte[] bytes = decode(payload);
+            try (var wave = AudioSystem.getAudioInputStream(new ByteArrayInputStream(bytes))) {
+                AudioFormat format = wave.getFormat();
+                long frames = wave.getFrameLength();
+                if (!AudioFormat.Encoding.PCM_SIGNED.equals(format.getEncoding()) || format.getChannels() != 1
+                        || format.getSampleSizeInBits() != 16 || format.getSampleRate() != 24000 || format.isBigEndian()
+                        || frames <= 0 || frames > MAX_AUDIO_BYTES / 2
+                        || wave.readAllBytes().length != frames * 2) {
+                    throw new IllegalArgumentException("WAV format");
+                }
+                return new NovelPorts.Speech(base64, "audio/wav", frames / 24000.0, profile.provider(), profile.model());
+            }
+        } catch (Exception failure) {
+            throw new NovelProblem("AUDIO_PREPARATION_WAV_INVALID", 422);
+        }
+    }
+
+    // 두 보이스는 CPU Qwen 샘플과 같은 버전의 준비 음성에만 대응한다.
+    private static VoiceProfile preparedProfile(String voice, String language) {
+        if (!"qwen-prepared-01".equals(voice) && !"qwen-prepared-02".equals(voice)) {
+            throw new NovelProblem("NOVEL_AUDIO_VOICE_INVALID", 400);
+        }
+        if (!JAPANESE.equals(language)) {
+            throw new NovelProblem("NOVEL_AUDIO_VOICE_LANGUAGE_INVALID", 400);
+        }
+        return new VoiceProfile(voice, "qwen", QWEN_MODEL, voice + "-v1");
+    }
+
+    // 기존 기본 음성과 준비된 원문 보이스만 이 배포에서 지원한다.
+    private VoiceProfile resolveVoice(String voice, String language) {
+        if (voice.startsWith("qwen-prepared-")) {
+            return preparedProfile(voice, language);
+        }
+        if (!"marin".equals(voice)) {
+            throw new NovelProblem("NOVEL_AUDIO_VOICE_INVALID", 400);
+        }
+        return new VoiceProfile(voice, "openai", ai.speechModel(), POLICY_VERSION);
+    }
+
     private Obtained getOrCreate(String identity, String sourceKey, long actor, String language, int partIndex,
-            String spoken, String textHash, String traceId) {
+            String spoken, String textHash, String traceId, VoiceProfile profile) {
         // DB/R2 READY는 프로세스 cache보다 우선한다. 404만 현재 클릭의 재생성 대상으로 바꾼다.
         Asset current = assets.find(identity).orElse(null);
         if (current != null && "READY".equals(current.state())) {
@@ -155,7 +429,8 @@ public class NovelAudioService {
         }
 
         try {
-            Obtained obtained = ownedOrWait(identity, sourceKey, actor, language, partIndex, spoken, textHash, traceId);
+            Obtained obtained = ownedOrWait(identity, sourceKey, actor, language, partIndex, spoken, textHash,
+                    traceId, profile);
             future.complete(obtained);
             return obtained;
         } catch (RuntimeException failure) {
@@ -167,9 +442,9 @@ public class NovelAudioService {
     }
 
     private Obtained ownedOrWait(String identity, String sourceKey, long actor, String language, int partIndex,
-            String spoken, String textHash, String traceId) {
-        var claim = assets.claim(identity, sourceKey, actor, language, partIndex, textHash, ai.speechModel(),
-                POLICY_VERSION, LEASE_MILLIS);
+            String spoken, String textHash, String traceId, VoiceProfile profile) {
+        var claim = assets.claim(identity, sourceKey, actor, language, partIndex, textHash, profile.model(),
+                profile.policy(), LEASE_MILLIS);
         Asset asset = claim.asset();
         if (!claim.owner()) {
             if ("READY".equals(asset.state()))
@@ -180,7 +455,7 @@ public class NovelAudioService {
         }
         if ("UPLOADING".equals(asset.state()))
             return recoverUpload(asset);
-        return generate(asset, spoken, language, traceId);
+        return generate(asset, spoken, language, traceId, profile);
     }
 
     private Obtained waitForOwner(String identity) {
@@ -207,7 +482,8 @@ public class NovelAudioService {
         }
     }
 
-    private Obtained generate(Asset owner, String spoken, String language, String traceId) {
+    // 스케줄러의 즉시 슬롯을 얻은 경우에만 선택된 보이스를 외부로 전달한다.
+    private Obtained generate(Asset owner, String spoken, String language, String traceId, VoiceProfile profile) {
         if (!synthesisSlots.tryAcquire()) {
             assets.abandon(owner);
             throw new NovelProblem("AUDIO_QUEUE_FULL", 429, true, 1000);
@@ -254,10 +530,11 @@ public class NovelAudioService {
     private Obtained persistGenerated(Asset owner, NovelPorts.Speech speech) {
         // provider 응답을 받은 뒤에만 사용자 잠금을 얻는다. spool/객체/READY 확정은 삭제 접수와 직렬화한다.
         return assets
-                .withActiveActor(owner.actor(),
+                .withAssetOwner(owner.actor(),
                         () -> {
                             try {
-                                byte[] bytes = decode(speech);
+                                byte[] bytes = owner.actor() == NovelAudioAssetStore.SHARED_AUDIO_OWNER
+                                        ? Base64.getDecoder().decode(speech.audioBase64()) : decode(speech);
                                 String checksum =
                                         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
                                 String objectKey = objectKey(owner);
@@ -301,7 +578,7 @@ public class NovelAudioService {
 
     private Obtained recoverUpload(Asset owner) {
         return assets
-                .withActiveActor(owner.actor(),
+                .withAssetOwner(owner.actor(),
                         () -> {
                             Path spool = spool(owner);
                             try {
@@ -380,7 +657,7 @@ public class NovelAudioService {
     }
 
     private Path spool(Asset asset) {
-        Path path = spoolRoot.resolve(asset.identity() + "-" + asset.attempts() + ".wav").normalize();
+        Path path = spoolRoot.resolve(asset.identity() + "-" + asset.attempts() + extension(asset)).normalize();
         if (!path.startsWith(spoolRoot))
             throw new NovelProblem("AUDIO_SPOOL_INVALID", 503);
         return path;
@@ -400,7 +677,12 @@ public class NovelAudioService {
     }
 
     private static String objectKey(Asset asset) {
-        return "novel/audio/v1/" + asset.identity() + "/" + asset.attempts() + ".wav";
+        return "novel/audio/v1/" + asset.identity() + "/" + asset.attempts() + extension(asset);
+    }
+
+    // 공유 준비 음성과 기존 개인 음성은 동일한 경로 규칙에 확장자를 포함한다.
+    private static String extension(Asset asset) {
+        return asset.actor() == NovelAudioAssetStore.SHARED_AUDIO_OWNER ? "." + NovelPreparedOpus.FORMAT : ".wav";
     }
 
     private static byte[] decode(NovelPorts.Speech speech) {

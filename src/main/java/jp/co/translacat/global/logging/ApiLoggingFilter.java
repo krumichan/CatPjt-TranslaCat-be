@@ -43,6 +43,7 @@ public class ApiLoggingFilter extends OncePerRequestFilter {
                 case "SPENDING_ANALYSIS_REDACTED" -> "/api/v1/account-books/[REDACTED]/spending-analysis/[REDACTED]";
                 case "WORDBOOK_REDACTED" -> "/api/v1/wordbook/[REDACTED]";
                 case "IMAGE_TRANSLATION_REDACTED" -> "/api/v1/image-translation/jobs/[REDACTED]";
+                case "DOCUMENT_TRANSLATION_REDACTED" -> "/api/v1/document-translations/[REDACTED]";
                 default -> request.getRequestURI();
             };
             log.info("[REQUEST] [{}] {} {} | Body: [{}]", "REDACTED", request.getMethod(), loggedUri, redactionLabel);
@@ -113,6 +114,12 @@ public class ApiLoggingFilter extends OncePerRequestFilter {
     }
 
     private String sensitiveBodyLabel(String uri) {
+        // 비공개 문서 본문, 파일명과 사용자 식별자를 기록하거나 다운로드 응답을 캐시하지 않는다.
+        if (uri != null && (uri.equals("/api/v1/document-translations")
+                || uri.startsWith("/api/v1/document-translations/"))) {
+            return "DOCUMENT_TRANSLATION_REDACTED";
+        }
+
         // 회차의 이미지·원문·번역문과 전송 티켓을 로그에 기록하지 않는다.
         if (uri != null && (uri.equals("/api/v1/image-translation/jobs")
                 || uri.startsWith("/api/v1/image-translation/jobs/"))) {

@@ -4,7 +4,6 @@ import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import jp.co.translacat.domain.documenttranslation.format.DocumentFormatPort;
 import jp.co.translacat.domain.documenttranslation.translation.DocumentTranslationGateway;
-import jp.co.translacat.global.security.UserPrincipal;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,7 +60,6 @@ class DocumentTemporaryLifecycleTest {
     private DocumentObjectWrites accounts;
     private DocumentTranslationService service;
     private DocumentTranslationController controller;
-    private UserPrincipal owner;
 
     // 실제 임시 저장소에 인증·DB의 제한된 응답을 연결한다.
     @BeforeEach
@@ -75,8 +73,6 @@ class DocumentTemporaryLifecycleTest {
                 .thenAnswer(call -> call.<Supplier<?>>getArgument(2).get());
         service = new DocumentTranslationService(repository, files, accounts, Clock.fixed(NOW, ZoneOffset.UTC));
         controller = new DocumentTranslationController(service, DocumentTranslationCapacity.DEFAULT);
-        owner = mock(UserPrincipal.class);
-        when(owner.getId()).thenReturn(OWNER);
     }
 
     // 테스트 응답이 끝난 뒤 자신이 만든 잠금과 작업 공간만 정리한다.
@@ -178,7 +174,7 @@ class DocumentTemporaryLifecycleTest {
         var response = new MockHttpServletResponse();
 
         // 실행
-        controller.download(owner, id.toString(), request, response);
+        controller.download(OWNER, id.toString(), request, response);
 
         // 검증
         assertThat(response.getContentAsByteArray()).isEqualTo(OFFICE_SAMPLE);
@@ -220,7 +216,7 @@ class DocumentTemporaryLifecycleTest {
         };
 
         // 실행 및 검증
-        assertThatThrownBy(() -> controller.download(owner, id.toString(), request, response))
+        assertThatThrownBy(() -> controller.download(OWNER, id.toString(), request, response))
                 .isInstanceOf(DocumentTranslationException.class);
         assertThat(files.hasWorkspace(id)).isFalse();
         verify(repository).claimOutput(OWNER, id, DocumentTranslationService.resultMarker(id), NOW);
@@ -240,7 +236,7 @@ class DocumentTemporaryLifecycleTest {
         var response = new MockHttpServletResponse();
 
         // 실행 및 검증: 파일이 남아 있는 동안에는 본문이나 성공 헤더를 송신하지 않는다.
-        assertThatThrownBy(() -> rejecting.download(owner, id.toString(), request, response))
+        assertThatThrownBy(() -> rejecting.download(OWNER, id.toString(), request, response))
                 .isInstanceOfSatisfying(DocumentTranslationException.class,
                         failure -> assertThat(failure.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
         assertThat(response.isCommitted()).isFalse();
@@ -259,7 +255,7 @@ class DocumentTemporaryLifecycleTest {
         var response = new MockHttpServletResponse();
 
         // 실행 및 검증: 일회 수령과 파일 부재까지 확정되면 응답을 보낸다.
-        controller.download(owner, id.toString(), request, response);
+        controller.download(OWNER, id.toString(), request, response);
         assertThat(files.hasWorkspace(id)).isFalse();
         assertThat(response.getContentAsByteArray()).isEqualTo(OFFICE_SAMPLE);
         verify(repository).claimOutput(OWNER, id, DocumentTranslationService.resultMarker(id), NOW);
@@ -371,7 +367,7 @@ class DocumentTemporaryLifecycleTest {
         var response = new MockHttpServletResponse();
 
         // 실행 및 검증: 최종 계정 확인에서 차단되며 물리 정리는 끝난 상태다.
-        assertThatThrownBy(() -> controller.download(owner, id.toString(), request, response))
+        assertThatThrownBy(() -> controller.download(OWNER, id.toString(), request, response))
                 .isInstanceOfSatisfying(DocumentTranslationException.class,
                         failure -> assertThat(failure.status()).isEqualTo(HttpStatus.NOT_FOUND));
         assertThat(response.getContentAsByteArray()).isEmpty();
@@ -387,10 +383,10 @@ class DocumentTemporaryLifecycleTest {
         range.addHeader("Range", "bytes=0-1");
 
         // 실행 및 검증
-        assertThatThrownBy(() -> controller.download(owner, id, head, new MockHttpServletResponse()))
+        assertThatThrownBy(() -> controller.download(OWNER, id, head, new MockHttpServletResponse()))
                 .isInstanceOfSatisfying(DocumentTranslationException.class,
                         failure -> assertThat(failure.status()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED));
-        assertThatThrownBy(() -> controller.download(owner, id, range, new MockHttpServletResponse()))
+        assertThatThrownBy(() -> controller.download(OWNER, id, range, new MockHttpServletResponse()))
                 .isInstanceOfSatisfying(DocumentTranslationException.class, failure ->
                         assertThat(failure.status()).isEqualTo(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE));
         verifyNoInteractions(repository);

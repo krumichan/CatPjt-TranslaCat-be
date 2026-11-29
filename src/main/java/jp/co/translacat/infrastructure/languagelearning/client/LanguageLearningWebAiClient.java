@@ -40,6 +40,11 @@ public class LanguageLearningWebAiClient {
         return write(http.post().uri(AUTO_PRACTICE + "/manual"), userId, json.createObjectNode());
     }
 
+    /** ログイン中の利用者で公開済みの自動出題からスピーキングを開始する。 */
+    public JsonNode startPreparedSpeaking(Long userId, long jobId) {
+        return write(http.post().uri(AUTO_PRACTICE + "/jobs/" + jobId + "/start"), userId, json.createObjectNode());
+    }
+
     /** Saves a learner's plan on the LL owner boundary. */
     public JsonNode saveAutoPractice(Long userId, String planId, JsonNode body) {
         var request = planId == null ? http.post().uri(AUTO_PRACTICE + "/plans")

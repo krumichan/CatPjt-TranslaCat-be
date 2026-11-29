@@ -31,6 +31,13 @@ public class AutoPracticeController {
         return ResponseUtil.ok(client.preparePracticeManually(SecurityUtil.getLoginUserId(principal)));
     }
 
+    /** すでに出題された問題から、ログイン中の利用者の練習だけを開始する。 */
+    @PostMapping("/jobs/{jobId}/start")
+    public ResponseDto<JsonNode> startPreparedSpeaking(
+            @AuthenticationPrincipal UserPrincipal principal, @PathVariable long jobId) {
+        return ResponseUtil.ok(client.startPreparedSpeaking(SecurityUtil.getLoginUserId(principal), jobId));
+    }
+
     /** Creates a saved plan and applies its activation preference. */
     @PostMapping("/plans")
     public ResponseDto<JsonNode> create(@AuthenticationPrincipal UserPrincipal principal, @RequestBody JsonNode body) {

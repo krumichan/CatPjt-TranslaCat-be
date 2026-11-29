@@ -143,7 +143,7 @@ public class LocalImageStorageAdapter implements ImageStoragePort, NovelAudioObj
     }
 
     private Path audioPath(String key) {
-        if (key == null || !key.matches("novel/audio/v1/[0-9a-f]{64}/[0-9]+\\.wav")) {
+        if (key == null || !key.matches("novel/audio/v1/[0-9a-f]{64}/[0-9]+\\.(?:wav|ogg)")) {
             throw new NovelProblem("AUDIO_OBJECT_KEY_INVALID", 400);
         }
         Path target = privateAudioRoot.resolve(key).normalize();

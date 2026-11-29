@@ -43,6 +43,11 @@ public class NovelAccountFence {
         });
     }
 
+    /** 사용자 계정이 소유하지 않는 공개 음성 자산의 상태를 트랜잭션으로 갱신한다. */
+    <T> T sharedAudio(Supplier<T> action) {
+        return transactions.execute(status -> action.get());
+    }
+
     public void beginObjectWrite(long actor, String identity, int attempt) {
         // 사용자 잠금을 가진 호출자가 PUT 전에 별도 commit한다. 프로세스 중단으로 이 의도가 사라지지 않는다.
         independent.executeWithoutResult(status -> {

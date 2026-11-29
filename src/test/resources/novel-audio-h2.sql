@@ -34,3 +34,10 @@ CREATE TABLE novel_audio_segment_link (
   translation_cache_key VARCHAR(64),
   PRIMARY KEY (source_key, source_revision, actor_id, segment_id, language, part_index)
 );
+CREATE TABLE novel_shared_audio_publication (
+  source_key VARCHAR(160) NOT NULL,
+  source_revision CHAR(64) NOT NULL,
+  voice_name VARCHAR(40) NOT NULL,
+  published_at BIGINT NOT NULL,
+  PRIMARY KEY (source_key, source_revision, voice_name)
+);

@@ -190,7 +190,7 @@ public class S3CompatibleImageStorageAdapter implements ImageStoragePort, NovelA
     }
 
     private static void requireAudioKey(String key) {
-        if (key == null || !key.matches("novel/audio/v1/[0-9a-f]{64}/[0-9]+\\.wav")) {
+        if (key == null || !key.matches("novel/audio/v1/[0-9a-f]{64}/[0-9]+\\.(?:wav|ogg)")) {
             throw new NovelProblem("AUDIO_OBJECT_KEY_INVALID", 400);
         }
     }

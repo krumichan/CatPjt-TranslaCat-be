@@ -35,6 +35,8 @@ public class DocumentWorkerSecurity {
         cors.setAllowedOriginPatterns(origins);
         cors.setAllowedMethods(List.of("GET", "POST", "HEAD", "OPTIONS"));
         cors.setAllowedHeaders(List.of("*"));
+        // 별도 HTTPS 원점에서 재시도 대기와 다운로드 파일 이름을 읽을 수 있게 한다.
+        cors.setExposedHeaders(List.of("Retry-After", "Content-Disposition"));
         cors.setAllowCredentials(true);
         var paths = new UrlBasedCorsConfigurationSource();
         paths.registerCorsConfiguration("/**", cors);

@@ -45,6 +45,11 @@ public class LanguageLearningWebAiClient {
         return write(http.post().uri(AUTO_PRACTICE + "/jobs/" + jobId + "/start"), userId, json.createObjectNode());
     }
 
+    /** 学習者の ID を署名して既存予約の再準備を要求する。 */
+    public void retryAutoPractice(Long userId, long jobId) {
+        empty(userRequest(http.post().uri(AUTO_PRACTICE + "/jobs/" + jobId + "/retry"), userId));
+    }
+
     /** Saves a learner's plan on the LL owner boundary. */
     public JsonNode saveAutoPractice(Long userId, String planId, JsonNode body) {
         var request = planId == null ? http.post().uri(AUTO_PRACTICE + "/plans")

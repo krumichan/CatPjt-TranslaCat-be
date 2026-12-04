@@ -38,6 +38,14 @@ public class AutoPracticeController {
         return ResponseUtil.ok(client.startPreparedSpeaking(SecurityUtil.getLoginUserId(principal), jobId));
     }
 
+    /** セット未作成の回を、ログイン中の学習者の予約 ID で再準備する。 */
+    @PostMapping("/jobs/{jobId}/retry")
+    public ResponseEntity<Void> retryReservation(
+            @AuthenticationPrincipal UserPrincipal principal, @PathVariable long jobId) {
+        client.retryAutoPractice(SecurityUtil.getLoginUserId(principal), jobId);
+        return ResponseEntity.noContent().build();
+    }
+
     /** Creates a saved plan and applies its activation preference. */
     @PostMapping("/plans")
     public ResponseDto<JsonNode> create(@AuthenticationPrincipal UserPrincipal principal, @RequestBody JsonNode body) {

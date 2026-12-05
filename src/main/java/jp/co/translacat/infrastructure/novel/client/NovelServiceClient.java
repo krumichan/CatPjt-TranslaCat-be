@@ -2,15 +2,22 @@ package jp.co.translacat.infrastructure.novel.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+/** 검증된 Core 관리자 주체를 소설 전용 JWT로 위임하고 크기가 제한된 JSON 응답을 돌려준다. */
+@Component
+@ConditionalOnProperty(prefix = "novel.gateway", name = "native-enabled", havingValue = "true")
 public class NovelServiceClient {
     private final NovelGatewayProperties properties;
     private final ObjectMapper mapper;
@@ -18,6 +25,7 @@ public class NovelServiceClient {
     private final URI base;
     private final NovelGatewayTokenIssuer issuer;
 
+    /** 별도 origin과 서명 키가 필요하며 활성 전환의 경우 탈퇴 방향 설정도 검증한다. */
     public NovelServiceClient(NovelGatewayProperties properties, ObjectMapper mapper) {
         this.properties = properties;
         this.mapper = mapper;
@@ -27,26 +35,41 @@ public class NovelServiceClient {
                          .build();
         // 이 별도 client를 명시적으로 만드는 경우 목적지와 인증키를 반드시 검증한다.
         base = validateBase(properties.getBaseUrl());
+        if (properties.isNativeEnabled()) {
+            properties.deletionOrigin();
+        }
         if (properties.getTimeoutSeconds() < 1 || properties.getTimeoutSeconds() > 90) {
             throw new IllegalStateException("Invalid Novel gateway timeout.");
         }
         issuer = new NovelGatewayTokenIssuer(properties.getSecretBase64(), Clock.systemUTC());
     }
 
+    /** 인증된 주체의 내부 객체를 조회한다. 오류는 공개 어댑터에서 매핑할 코드로 반환한다. */
     public JsonNode get(long actor, String path) {
-        return exchange(actor, "GET", path, null, 8192);
-    }
-    public JsonNode post(long actor, String path, Object body) {
-        return exchange(actor, "POST", path, body, 8192);
-    }
-    public JsonNode postCatalog(long actor, String path, Object body) {
-        if (!path.matches("/internal/v1/novel/catalog/syosyetu/snapshots")) {
-            throw new NovelGatewayException(400, "NOVEL_REQUEST_INVALID", false);
-        }
-        return exchange(actor, "POST", path, body, 300000);
+        return get(actor, path, Map.of());
     }
 
-    private JsonNode exchange(long actor, String method, String path, Object body, int bodyLimit) {
+    /** 검증된 내부 경로와 공개 어댑터가 정한 쿼리 필드만 전송한다. */
+    public JsonNode get(long actor, String path, Map<String, String> query) {
+        return exchange(actor, "GET", path, query, null, 8192);
+    }
+
+    /** 상태 변경 요청을 한 번 전송한다. 재전송 결정은 기존 작업 키를 가진 호출자가 담당한다. */
+    public JsonNode post(long actor, String path, Object body) {
+        return exchange(actor, "POST", path, Map.of(), body, 8192);
+    }
+
+    /** 공개 카탈로그 DTO를 원문 카드 없이 전송한다. */
+    public JsonNode postCatalog(long actor, String path, Object body) {
+        if (!path.matches("/internal/v1/novel/catalog/(syosyetu|kakuyomu)/snapshots")) {
+            throw new NovelGatewayException(400, "NOVEL_REQUEST_INVALID", false);
+        }
+        return exchange(actor, "POST", path, Map.of(), body, 16384);
+    }
+
+    // 지정 origin·경로·쿼리를 먼저 결정한 뒤 사용자 세션 대신 actor 전용 JWT를 발급한다.
+    private JsonNode exchange(long actor, String method, String path, Map<String, String> query,
+            Object body, int bodyLimit) {
         var trace = NovelGatewayTrace.current();
         trace.requireValid();
         trace.markDispatch();
@@ -57,7 +80,9 @@ public class NovelServiceClient {
             byte[] payload = body == null ? new byte[0] : mapper.writeValueAsBytes(body);
             if (payload.length > bodyLimit)
                 throw new NovelGatewayException(413, "NOVEL_REQUEST_TOO_LARGE", false);
-            var request = HttpRequest.newBuilder(base.resolve(path))
+            var address = UriComponentsBuilder.fromUri(base.resolve(path));
+            query.forEach(address::queryParam);
+            var request = HttpRequest.newBuilder(address.build().encode().toUri())
                                   .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
                                   .header("Authorization", "Bearer " + issuer.issue(actor))
                                   .header("Content-Type", "application/json")

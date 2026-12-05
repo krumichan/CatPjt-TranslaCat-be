@@ -40,6 +40,12 @@ public class AccountDeletionWorker {
         store.expireReceipts(Instant.now());
     }
 
+    /**
+     * 접수한 삭제 작업의 단계별 임대를 얻어 정리를 실행한다.
+     * 외부 저장소의 실패는 같은 작업을 재시도하도록 기록하고 모든 단계가 확정되면 Core 영수증을 완료한다.
+     *
+     * @param id 접수할 때 만든 영속 작업 ID
+     */
     public void process(String id) {
         var operation = store.operation(id, false).orElse(null);
         if (operation == null || !"PENDING".equals(operation.status()))
@@ -52,7 +58,8 @@ public class AccountDeletionWorker {
             try {
                 // 외부 서비스/실제 객체 삭제는 DB 트랜잭션 밖이다. 실패한 같은 operation은 다시 시도한다.
                 completed = switch (step) {
-                    case "CHAT", "LL" -> remote.delete(step, operation);
+                    case "CHAT", "LL", "DOCUMENT", "WORDBOOK", "WEBTOON", "ACCOUNTBOOK", "NOVEL_REMOTE" ->
+                            remote.delete(step, operation);
                     case "BE_DATA" -> personal.clean(operation);
                     case "BE_OBJECTS" -> personal.cleanObjects(operation.operationId());
                     default -> false;

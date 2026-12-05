@@ -1,6 +1,7 @@
 package jp.co.translacat.domain.support.repository;
 
 import jp.co.translacat.domain.support.entity.SupportNotification;
+import jp.co.translacat.domain.support.enums.SupportNotificationType;
 import jp.co.translacat.domain.support.enums.SupportTargetType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -12,6 +13,10 @@ import java.util.Collection;
 import java.util.List;
 
 public interface SupportNotificationRepository extends JpaRepository<SupportNotification, Long> {
+    /** 같은 기존 분석 작업의 알림을 전환 중에 다시 생성하지 않도록 현재 알림을 조회한다. */
+    boolean existsByRecipient_IdAndTypeAndTargetTypeAndTargetIdAndReplyId(
+            Long userId, SupportNotificationType type, SupportTargetType targetType, Long targetId, Long replyId);
+
     @Modifying
     @Query(value = """
             insert into support_notification

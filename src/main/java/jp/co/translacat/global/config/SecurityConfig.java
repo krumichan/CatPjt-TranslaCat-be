@@ -119,6 +119,13 @@ public class SecurityConfig {
                                 // 폐기한 로그인 대신 사전 저장한 256비트 receipt로 이 요청의 상태만 확인한다.
                                 .requestMatchers(HttpMethod.POST, "/api/v1/account-deletion/status")
                                 .permitAll()
+                                // 가계부 내부 디렉터리의 서비스 방향 키는 해당 컨트롤러에서 검증한다.
+                                .requestMatchers(HttpMethod.GET, "/internal/v1/accountbook/accounts/{id}",
+                                        "/internal/v1/accountbook/accounts/{id}/status",
+                                        "/internal/v1/accountbook/accounts/by-public-id/{publicId}")
+                                .permitAll()
+                                .requestMatchers(HttpMethod.POST, "/internal/v1/accountbook/analysis-notifications")
+                                .permitAll()
                                 // 두 웹툰 자산 전송 경로는 동작·객체·만료를 묶은 서명을 검증한다.
                                 .requestMatchers(HttpMethod.PUT, "/api/v1/image-translation/jobs/*/files/*/upload")
                                 .permitAll()

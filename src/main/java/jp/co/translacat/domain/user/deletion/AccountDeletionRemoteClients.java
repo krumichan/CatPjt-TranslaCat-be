@@ -8,6 +8,7 @@ import io.jsonwebtoken.security.Keys;
 import jp.co.translacat.domain.user.auth.AuthException;
 import jp.co.translacat.infrastructure.chat.gateway.ChatGatewayProperties;
 import jp.co.translacat.infrastructure.languagelearning.client.config.LanguageLearningClientProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -32,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 public class AccountDeletionRemoteClients {
     private final ChatGatewayProperties chat;
     private final LanguageLearningClientProperties ll;
+    private final FeatureAccountDeletion features;
     private final HttpClient http = HttpClient.newBuilder()
                                             .connectTimeout(Duration.ofSeconds(3))
                                             .followRedirects(HttpClient.Redirect.NEVER)
@@ -40,8 +42,16 @@ public class AccountDeletionRemoteClients {
             new ObjectMapper().findAndRegisterModules().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
     public AccountDeletionRemoteClients(ChatGatewayProperties chat, LanguageLearningClientProperties ll) {
+        this(chat, ll, new FeatureAccountDeletion(new FeatureAccountDeletionProperties(null, null, null, null)));
+    }
+
+    /** 기존 서비스와 독립 데이터 소유 서비스의 탈퇴 계약을 함께 연결한다. */
+    @Autowired
+    AccountDeletionRemoteClients(ChatGatewayProperties chat, LanguageLearningClientProperties ll,
+            FeatureAccountDeletion features) {
         this.chat = chat;
         this.ll = ll;
+        this.features = features;
     }
 
     public void requireReady(long userId) {
@@ -52,9 +62,13 @@ public class AccountDeletionRemoteClients {
                             .equals(result.path("version").asText()))
                 throw unavailable();
         }
+        features.requireReady();
     }
 
     public boolean delete(String service, AccountDeletionStore.Operation operation) {
+        if (!service.equals("CHAT") && !service.equals("LL")) {
+            return features.complete(service, operation);
+        }
         Map<String, Object> body = service.equals("CHAT")
                 ? Map.of("operationId", operation.operationId(), "requestedAtUtc",
                           operation.requestedAtUtc().toString(), "auditIdentity", operation.auditIdentity())
@@ -145,12 +159,13 @@ public class AccountDeletionRemoteClients {
         }
     }
 
-    private AuthException unavailable() {
+    /** 공급자 내부 응답을 포함하지 않는 기존 계정 삭제 기술 오류다. */
+    static AuthException unavailable() {
         return new AuthException(HttpStatus.SERVICE_UNAVAILABLE, "ACCOUNT_DELETION_SERVICES_UNAVAILABLE",
                 "데이터 정리 서비스 준비 상태를 확인하고 있습니다.");
     }
 
-    private static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
+    static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
         private final CompletableFuture<byte[]> result = new CompletableFuture<>();
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private Flow.Subscription subscription;
@@ -186,5 +201,10 @@ public class AccountDeletionRemoteClients {
         public void onComplete() {
             result.complete(bytes.toByteArray());
         }
+    }
+
+    /** 계정 삭제를 접수할 때 기본 단계에 추가할 데이터 소유 서비스 이름이다. */
+    List<String> requiredFeatureSteps() {
+        return features.requiredSteps();
     }
 }

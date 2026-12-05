@@ -21,12 +21,26 @@ public class NovelReaderCommandService {
         }
     }
     public record
-            AudioRequest(String revision, String segmentId, String language, Integer partIndex, String targetLanguage) {
+            AudioRequest(String revision, String segmentId, String language, Integer partIndex, String targetLanguage,
+                         String voice) {
         public AudioRequest(String revision, String segmentId, String language, Integer partIndex) {
-            this(revision, segmentId, language, partIndex, "ko");
+            this(revision, segmentId, language, partIndex, "ko", null);
         }
+
+        public AudioRequest(String revision, String segmentId, String language, Integer partIndex, String targetLanguage) {
+            this(revision, segmentId, language, partIndex, targetLanguage, null);
+        }
+
         public AudioRequest {
             targetLanguage = jp.co.translacat.novel.domain.NovelTargetLanguage.normalize(targetLanguage);
+            voice = voice == null ? "marin" : voice;
+            if (!java.util.Set.of("marin", "cedar", "fish-audio-01", "fish-audio-02",
+                            "qwen-prepared-01", "qwen-prepared-02").contains(voice)) {
+                throw new NovelGatewayException(400, "NOVEL_AUDIO_VOICE_INVALID", false);
+            }
+            if ((voice.startsWith("fish-audio-") || voice.startsWith("qwen-prepared-")) && !"ja".equals(language)) {
+                throw new NovelGatewayException(400, "NOVEL_AUDIO_VOICE_LANGUAGE_INVALID", false);
+            }
             requireToken(revision, 128);
             requireToken(segmentId, 160);
             if (!java.util.Set.of("ja", "ko", "en").contains(language == null ? "" : language)

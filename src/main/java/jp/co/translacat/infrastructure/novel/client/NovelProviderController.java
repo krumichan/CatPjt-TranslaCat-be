@@ -204,6 +204,12 @@ public class NovelProviderController {
         return ResponseEntity.status(code).cacheControl(CacheControl.noStore()).build();
     }
 
+    /** 共通エラーハンドラーを経由せず、内部利用者へ検証結果の HTTP 状態だけを返す。 */
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Void> requestFailure(ResponseStatusException failure) {
+        return ResponseEntity.status(failure.getStatusCode()).cacheControl(CacheControl.noStore()).build();
+    }
+
     /** 認証を先に済ませたルートに限って、上限付きの単一 JSON コマンドを読む。 */
     private <T> T command(HttpServletRequest request, Class<T> type) throws IOException {
         byte[] body = request.getInputStream().readNBytes(BODY_LIMIT + 1);

@@ -46,6 +46,7 @@ public class ApiLoggingFilter extends OncePerRequestFilter {
                 case "DOCUMENT_TRANSLATION_REDACTED" -> "/api/v1/document-translations/[REDACTED]";
                 case "FEATURE_ACCOUNTBOOK_REDACTED" -> "/internal/v1/accountbook/[REDACTED]";
                 case "NOVEL_PROVIDER_REDACTED" -> "/internal/v1/novel-provider/[REDACTED]";
+                case "NOVEL_PREPARATION_REDACTED" -> "/api/v1/admin/novel/audio-preparation/[REDACTED]";
                 default -> request.getRequestURI();
             };
             log.info("[REQUEST] [{}] {} {} | Body: [{}]", "REDACTED", request.getMethod(), loggedUri, redactionLabel);
@@ -127,6 +128,9 @@ public class ApiLoggingFilter extends OncePerRequestFilter {
 
         if (uri != null && uri.startsWith("/internal/v1/novel-provider/")) {
             return "NOVEL_PROVIDER_REDACTED";
+        }
+        if (uri != null && uri.startsWith("/api/v1/admin/novel/audio-preparation/")) {
+            return "NOVEL_PREPARATION_REDACTED";
         }
 
         // 비공개 문서 본문, 파일명과 사용자 식별자를 기록하거나 다운로드 응답을 캐시하지 않는다.

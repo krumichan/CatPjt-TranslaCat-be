@@ -59,6 +59,16 @@ public class NovelServiceClient {
         return exchange(actor, "POST", path, Map.of(), body, 8192);
     }
 
+    /** 관리자 준비 도구의 기존 음성 업로드 한도를 유지하고 본문은 한 번만 전달한다. */
+    public JsonNode putPreparedAudio(long actor, String path, Object body) {
+        return exchange(actor, "PUT", path, Map.of(), body, 6_750_000);
+    }
+
+    /** 현재 원문 revision의 준비 상태를 확정하도록 요청한다. */
+    public void publishPreparedAudio(long actor, String path, Map<String, String> query) {
+        exchange(actor, "PUT", path, query, null, 0);
+    }
+
     /** 공개 카탈로그 DTO를 원문 카드 없이 전송한다. */
     public JsonNode postCatalog(long actor, String path, Object body) {
         if (!path.matches("/internal/v1/novel/catalog/(syosyetu|kakuyomu)/snapshots")) {
@@ -104,7 +114,7 @@ public class NovelServiceClient {
                 trace.markUpstreamComplete(upstreamStarted);
                 long validationStarted = System.nanoTime();
                 try {
-                    return validateResponse(response);
+                    return validateResponse(response, "PUT".equals(method) && path.endsWith("/publication"));
                 } finally {
                     trace.markValidation(validationStarted);
                 }
@@ -126,7 +136,9 @@ public class NovelServiceClient {
         }
     }
 
-    private JsonNode validateResponse(java.net.http.HttpResponse<byte[]> response) throws java.io.IOException {
+    // 공개 확정만 내부 API의 true 응답을 허용한다. 다른 응답은 기존 객체 계약을 지킨다.
+    private JsonNode validateResponse(java.net.http.HttpResponse<byte[]> response, boolean publication)
+            throws java.io.IOException {
         // 상태·본문 검증을 실제 HTTP 대기와 구분한다. 기존 오류/재시도 정책은 유지한다.
         int status = response.statusCode();
         if (status == 401 || status == 403) {
@@ -136,6 +148,12 @@ public class NovelServiceClient {
             throw new NovelGatewayException(502, "NOVEL_REDIRECT_REJECTED", false);
         }
         JsonNode decoded = mapper.readTree(response.body());
+        if (publication && status >= 200 && status < 300 && decoded != null) {
+            if (decoded.isBoolean() && decoded.booleanValue()) {
+                return decoded;
+            }
+            throw new NovelGatewayException(502, "NOVEL_RESPONSE_INVALID", false);
+        }
         if (decoded == null || !decoded.isObject()) {
             throw new NovelGatewayException(502, "NOVEL_RESPONSE_INVALID", false);
         }

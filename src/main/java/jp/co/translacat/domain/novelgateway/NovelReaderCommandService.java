@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.novelgateway;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import jp.co.translacat.infrastructure.novel.client.NovelGatewayException;
 import lombok.RequiredArgsConstructor;
@@ -20,15 +21,23 @@ public class NovelReaderCommandService {
             requireToken(idempotencyKey, 128);
         }
     }
+    /** 새 클라이언트는 재생 중 남은 버퍼와 재시도 번호를 선택적으로 전달한다. */
     public record
             AudioRequest(String revision, String segmentId, String language, Integer partIndex, String targetLanguage,
-                         String voice) {
+                         String voice, @JsonInclude(JsonInclude.Include.NON_NULL) Integer bufferMs,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) Integer retryAttempt) {
         public AudioRequest(String revision, String segmentId, String language, Integer partIndex) {
             this(revision, segmentId, language, partIndex, "ko", null);
         }
 
         public AudioRequest(String revision, String segmentId, String language, Integer partIndex, String targetLanguage) {
             this(revision, segmentId, language, partIndex, targetLanguage, null);
+        }
+
+        /** 기존 호출자가 선택한 목소리를 유지하고 버퍼 정보는 생략한다. */
+        public AudioRequest(String revision, String segmentId, String language, Integer partIndex, String targetLanguage,
+                String voice) {
+            this(revision, segmentId, language, partIndex, targetLanguage, voice, null, null);
         }
 
         public AudioRequest {
@@ -45,7 +54,9 @@ public class NovelReaderCommandService {
             requireToken(segmentId, 160);
             if (!java.util.Set.of("ja", "ko", "en").contains(language == null ? "" : language)
                     || (!"ja".equals(language) && !targetLanguage.equals(language))
-                    || (partIndex != null && (partIndex < 0 || partIndex > 4095))) {
+                    || (partIndex != null && (partIndex < 0 || partIndex > 4095))
+                    || (bufferMs != null && (bufferMs < 0 || bufferMs > 3_600_000))
+                    || (retryAttempt != null && (retryAttempt < 0 || retryAttempt > 31))) {
                 throw new NovelGatewayException(400, "NOVEL_REQUEST_INVALID", false);
             }
         }

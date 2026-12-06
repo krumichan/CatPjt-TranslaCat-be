@@ -126,6 +126,14 @@ public class SecurityConfig {
                                 .permitAll()
                                 .requestMatchers(HttpMethod.POST, "/internal/v1/accountbook/analysis-notifications")
                                 .permitAll()
+                                // 내부 공급자의 각 경로가 호출 방향에 맞는 서비스 키를 확인한다.
+                                .requestMatchers(HttpMethod.GET, "/internal/v1/novel-provider/metadata",
+                                        "/internal/v1/novel-provider/source/**",
+                                        "/internal/v1/novel-provider/wav/profiles/*")
+                                .permitAll()
+                                .requestMatchers(HttpMethod.POST, "/internal/v1/novel-provider/translation",
+                                        "/internal/v1/novel-provider/wav/speech", "/internal/v1/novel-provider/ruby")
+                                .permitAll()
                                 // 두 웹툰 자산 전송 경로는 동작·객체·만료를 묶은 서명을 검증한다.
                                 .requestMatchers(HttpMethod.PUT, "/api/v1/image-translation/jobs/*/files/*/upload")
                                 .permitAll()

@@ -138,14 +138,14 @@ class ImageTranslationAccountLifecycleTest {
         verifyNoInteractions(assets);
     }
 
-    // 本番のトランザクション内処理を順序どおり通すテスト用ストアを作る。
+    // トランザクションのコールバックを同じスレッドで実行するテスト用ストアを返す。DB のロックとコミットは扱わない。
     private static ImageTranslationStore transactionalStore() {
         var store = mock(ImageTranslationStore.class);
         when(store.transaction(any())).thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());
         return store;
     }
 
-    // 個人データと実行中の準備情報を保持する状態を再現する。
+    // 個人ファイルと翻訳言語を持ち、準備リースが発行済みのテスト用ジョブを返す。
     private static Job personalJob() {
         var job = new Job();
         job.id = UUID.randomUUID();
@@ -156,6 +156,8 @@ class ImageTranslationAccountLifecycleTest {
         job.targetLanguage = "en";
         job.sourceLink = "https://fixture.invalid/chapter";
         job.prepareLease = UUID.randomUUID();
+
+        // 削除の対象となる入力・ページ・エラー情報を設定し、再試行用 ID と区別できるようにする。
         job.inputs = List.of(new Input(UUID.randomUUID(), new FileRequest("fixture", "page.png", "image/png", 160)));
         job.pages = List.of(new Page());
         job.inputIssues = List.of(new InputIssue("missing.png", "INVALID_IMAGE", null));

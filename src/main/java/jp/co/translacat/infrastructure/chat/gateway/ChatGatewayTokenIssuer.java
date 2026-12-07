@@ -34,10 +34,18 @@ public final class ChatGatewayTokenIssuer {
         }
     }
 
+    /**
+     * 인증된 사용자와 한 가지 CHAT 작업 권한을 결합한 단기 서버 토큰을 발급한다.
+     * @param userId 요청을 수행하는 현재 계정의 양의 ID
+     * @param scope 호출자가 요청 경로에 따라 선택한 CHAT 권한
+     * @return 게이트웨이가 상류 서비스 요청에만 사용하는 서명된 토큰
+     * @throws IllegalArgumentException 사용자 ID나 권한이 계약에 맞지 않을 때
+     */
     public String issue(long userId, String scope) {
         if (userId <= 0 || !Set.of("chat:http", "chat:realtime", "chat:admin").contains(scope)) {
             throw new IllegalArgumentException("Invalid Chat gateway subject or scope.");
         }
+        // 주체와 권한을 검증한 후 한 시각을 기준으로 발급·만료 시간을 계산한다.
         var now = clock.instant();
         return Jwts.builder()
                 .issuer(properties.getIssuer())

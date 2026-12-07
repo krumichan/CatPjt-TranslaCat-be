@@ -25,13 +25,17 @@ import java.util.Map;
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(assignableTypes = CameraTranslationController.class)
 class CameraTranslationErrors {
-    /** 업무 오류에 실제 HTTP 상태와 요청 제한 헤더를 지정한다. */
+    /** 정규화한 업무 오류를 실제 HTTP 상태와 캐시 금지로 반환하고, 대기 시간 정보가 있으면 Retry-After를 붙인다. */
     @ExceptionHandler(CameraTranslationProblem.class)
     ResponseEntity<ResponseDto<Map<String, String>>> problem(CameraTranslationProblem error) {
         var response = ResponseEntity.status(error.status()).cacheControl(CacheControl.noStore());
+
+        // 요청 재개까지 대기할 수 있는 오류에만 Retry-After를 제공한다.
         if (error.retryAfter() != null) {
             response.header(HttpHeaders.RETRY_AFTER, error.retryAfter().toString());
         }
+
+        // 실제 응답 상태와 기존 상태 봉투의 코드를 동일하게 유지한다.
         return response.body(ResponseUtil.ok(error.status(), error.body()));
     }
 

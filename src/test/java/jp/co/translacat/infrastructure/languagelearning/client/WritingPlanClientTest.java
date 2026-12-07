@@ -17,6 +17,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
 class WritingPlanClientTest {
+    // 계획의 소수 목표 값을 원형대로 인증 요청에 포함하고 LL의 잘못된 값 응답을 한 번만 처리한다.
     @Test
     void forwardsOriginalNumericTypeAndOwnerJwtWithoutRetryOrFallback() throws Exception {
         // 준비: 비정수는 반올림하지 않고 LL의 엄격 입력 거절로 전달한다.
@@ -27,6 +28,8 @@ class WritingPlanClientTest {
         properties.getInternalJwt().setSecretBase64(Base64.getEncoder().encodeToString(new byte[32]));
         var client = new LanguageLearningWritingClient(
                 builder.build(), new LanguageLearningInternalJwtProvider(properties, Clock.systemUTC()), json);
+
+        // HTTP 대역에 Authorization과 소수 JSON 값을 먼저 고정해 변환이나 자동 재시도가 있으면 테스트가 실패하게 한다.
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/writing/curated/plans"))
                 .andExpect(header("Authorization", org.hamcrest.Matchers.startsWith("Bearer ")))
                 .andExpect(content().json("{\"writingType\":\"FREE\",\"targetItemCount\":2.5}", true))

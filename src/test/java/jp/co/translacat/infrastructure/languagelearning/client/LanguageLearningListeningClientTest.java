@@ -25,14 +25,18 @@ class LanguageLearningListeningClientTest {
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     private final LanguageLearningListeningClient client = client();
 
+    // 합성 서명 키와 루프백 없이 응답을 고정하는 HTTP 대역으로 듣기 클라이언트를 반환한다.
     private LanguageLearningListeningClient client() {
         var properties = new LanguageLearningClientProperties();
         properties.getInternalJwt().setSecretBase64(Base64.getEncoder().encodeToString(new byte[32]));
+
+        // 합성 서명 값을 구성한 뒤 HTTP 대역이 연결된 빌더로 클라이언트를 만든다.
         return new LanguageLearningListeningClient(builder.build(),
                 new LanguageLearningInternalJwtProvider(properties, Clock.systemUTC()),
                 new ObjectMapper().findAndRegisterModules());
     }
 
+    // 저장된 듣기 응답을 기존 READY 상태와 미평가 값으로 반환하고 같은 요청을 중복하지 않는지 확인한다.
     @Test
     void pendingTaskKeepsExternalEnumAndNullEvaluation() {
         // 준비: LL 저장 상태와 외부 READY enum을 구분한 실제 DTO 형식이다.
@@ -59,6 +63,7 @@ class LanguageLearningListeningClientTest {
         server.verify();
     }
 
+    // 활성 세션 제약 오류를 변환하지 않고 원래의 코드·상태를 외부 예외 처리기에 전달하는지 확인한다.
     @Test
     void businessConflictIsForwardedWithoutAnotherCall() {
         // 준비
@@ -77,9 +82,10 @@ class LanguageLearningListeningClientTest {
         server.verify();
     }
 
+    // 사용자에게 제공할 음원 바이트와 MIME을 보존하고 외부 계약에 객체 키가 붙지 않는지 확인한다.
     @Test
     void audioBytesAndContentTypeArePreserved() {
-        // 준비
+        // 모의 음원에 실제 응답 MIME을 붙인 뒤 같은 바이트가 오디오 디코더 경로를 통과하는지 확인한다.
         byte[] bytes = {82, 73, 70, 70, 1, 2, 3, 4};
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/listening/items/-12/audio"))
                 .andRespond(withSuccess(bytes, MediaType.parseMediaType("audio/wav")));
@@ -94,9 +100,10 @@ class LanguageLearningListeningClientTest {
         server.verify();
     }
 
+    // 성공 응답의 듣기 세트에 필수 필드가 빠졌으면 계약 오류를 반환하는지 확인한다.
     @Test
     void incompleteSuccessIsAProtocolFailure() {
-        // 준비
+        // 세트 ID만 있는 성공 응답으로 HTTP 성공과 DTO 검사를 분리한다.
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/listening/daily-sets/-1"))
                 .andRespond(withSuccess("{\"dailySetId\":-1}", MediaType.APPLICATION_JSON));
 

@@ -20,6 +20,11 @@ final class ChatCoreIdentityFilter extends OncePerRequestFilter {
         this.verifier = verifier;
     }
 
+    /**
+     * 내부 CHAT 요청의 경로에 맞는 서비스 토큰을 검증하고 해당 요청 동안만 인증 주체를 설치한다.
+     * @throws ServletException 후속 필터의 서블릿 처리 오류
+     * @throws IOException 거부 응답이나 후속 필터의 입출력 오류
+     */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
@@ -31,6 +36,8 @@ final class ChatCoreIdentityFilter extends OncePerRequestFilter {
             String token = headers.get(0).substring(7);
             principal = scope == null ? verifier.verify(token) : verifier.verifyService(token, scope);
         }
+
+        // 인증 실패를 여기서 종결해 컨트롤러나 다음 인증 처리로 전달되지 않게 한다.
         if (principal == null) {
             response.setStatus(401);
             response.setHeader("Cache-Control", "no-store");
@@ -39,6 +46,7 @@ final class ChatCoreIdentityFilter extends OncePerRequestFilter {
             return;
         }
 
+        // 권한 검사는 아래 체인에서 수행한다. 처리가 끝나면 스레드에 인증 정보가 남지 않도록 정리한다.
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(new UsernamePasswordAuthenticationToken(
                 principal, null, List.of(new SimpleGrantedAuthority(scope == null ? "chat:identity:read" : scope))));
@@ -50,6 +58,7 @@ final class ChatCoreIdentityFilter extends OncePerRequestFilter {
         }
     }
 
+    // 등록된 서비스 메서드·경로의 권한을 반환한다. null이면 필터에서 계정 조회용 주체를 검사한다.
     private static String serviceScope(HttpServletRequest request) {
         // method와 경로마다 단일 scope를 요구한다. identity token을 worker 호출에 재사용할 수 없다.
         return switch (request.getMethod() + " " + request.getServletPath()) {

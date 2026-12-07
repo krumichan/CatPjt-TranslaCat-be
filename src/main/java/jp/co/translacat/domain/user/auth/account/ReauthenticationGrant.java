@@ -13,7 +13,9 @@ import java.time.Instant;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ReauthenticationGrant {
-    @Id @Column(name = "token_hash", length = 64) private String tokenHash;
+    @Id
+    @Column(name = "token_hash", length = 64)
+    private String tokenHash;
 
     @Column(name = "user_id", nullable = false) private Long userId;
 
@@ -23,6 +25,7 @@ public class ReauthenticationGrant {
 
     @Column(name = "consumed_at") private Instant consumedAt;
 
+    // 비밀번호 추가에만 쓸 일회성 재인증 증명을 사용자와 만료 시각에 연결하고 저장용 해시만 보관한다.
     static ReauthenticationGrant create(String token, Long userId, Instant expiresAt) {
         ReauthenticationGrant grant = new ReauthenticationGrant();
         grant.tokenHash = AccountProofTokens.hash(token);

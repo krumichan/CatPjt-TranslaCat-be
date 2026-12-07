@@ -27,6 +27,11 @@ public class NovelContext extends BaseContext<Novel> {
 
     private int rank;
 
+    /**
+     * 제목·작가·상태·소개의 수집값을 기존 저장값에 대응시켜 필드별 번역 재사용을 판단할 입력을 만든다.
+     * @param existing 저장된 작품. 최초 수집이면 null
+     * @return 수집 필드별 원문·일본어 표시·한국어 번역 비교 정보
+     */
     @Override
     protected List<TranslationComparison> getTranslationComparisons(Novel existing) {
         return List.of(TranslationComparison.builder()

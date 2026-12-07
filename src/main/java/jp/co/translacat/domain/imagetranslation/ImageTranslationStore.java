@@ -60,12 +60,14 @@ class ImageTranslationStore {
         jdbc.update("UPDATE image_translation_owner SET removed = TRUE WHERE owner_id = ?", owner);
     }
 
-    // 작업 행을 잠그기 전에 수명주기와 소유자 잠금을 획득한다.
+    // 작업 소유자를 먼저 확인한 뒤 계정·소유자·작업을 순서대로 잠근다. 이미 없거나 비활성인 작업은 null을 반환한다.
     Job lockWritableJob(UUID id) {
         Long owner = ownerOf(id);
         if (owner == null || !lockActiveOwner(owner)) {
             return null;
         }
+
+        // 앞의 두 잠금이 승인된 경우에만 변경 대상으로 작업 스냅샷을 읽고 행을 잠근다.
         return find(id, true);
     }
 
@@ -76,6 +78,8 @@ class ImageTranslationStore {
             if (owner == null || !accountLifecycle.lockActive(owner)) {
                 return null;
             }
+
+            // 계정이 활성인 경우에만 읽기 스냅샷을 반환하고 작업 변경 잠금은 획득하지 않는다.
             return find(id, false);
         });
     }
@@ -96,14 +100,14 @@ class ImageTranslationStore {
         jdbc.update("DELETE FROM image_translation_request WHERE owner_id = ?", owner);
     }
 
-    // 마이그레이션 준비가 확인되기 전에는 삭제 완료를 외부 계약에 반환하지 않는다.
+    // 데이터 삭제가 사용하는 소유자·스냅샷·멱등 키 열을 데이터 변경 없이 확인한다. 누락된 스키마의 오류를 전파한다.
     void requireCleanupSchema() {
         jdbc.queryForList("SELECT owner_id, removed FROM image_translation_owner WHERE 1 = 0");
         jdbc.queryForList("SELECT job_id, snapshot_json FROM image_translation_job WHERE 1 = 0");
         jdbc.queryForList("SELECT owner_id, job_id FROM image_translation_request WHERE 1 = 0");
     }
 
-    // 한 회차를 읽고, 변경 요청일 때는 커밋까지 해당 행을 잠근다.
+    // 스냅샷 하나를 복원해 반환한다. forUpdate가 참이면 열린 트랜잭션의 커밋까지 잠그고, 누락됐으면 null을 반환한다.
     Job find(UUID id, boolean forUpdate) {
         String sql = "SELECT snapshot_json FROM image_translation_job WHERE job_id = ?";
         if (forUpdate) {

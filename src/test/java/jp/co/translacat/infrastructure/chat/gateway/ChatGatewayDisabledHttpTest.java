@@ -33,6 +33,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 class ChatGatewayDisabledHttpTest {
+    // 과거 활성화 설정이 없거나 false여도 HTTP와 WebSocket의 현재 인증 경계가 적용되는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"missing", "false"})
     void missingOrRetiredOffSettingKeepsAuthenticatedGatewayAndWebSocket(String enabled) throws Exception {
@@ -88,6 +89,8 @@ class ChatGatewayDisabledHttpTest {
                     .isInstanceOf(ExecutionException.class)
                     .hasCauseInstanceOf(WebSocketHandshakeException.class);
             assertThat(((WebSocketHandshakeException) failure.getCause()).getResponse().statusCode()).isEqualTo(403);
+
+            // HTTP와 업그레이드 거부를 확인한 뒤 게이트웨이 구성과 계정 저장소 미사용을 검증한다.
             assertThat(context.containsBean("chatGatewayTarget")).isTrue();
             assertThat(context.containsBean("chatGatewayTokenIssuer")).isTrue();
             verifyNoInteractions(context.getBean(UserRepository.class));

@@ -161,6 +161,7 @@ public class LanguageLearningLevelTestClient {
     private <T> T read(RestClient.RequestHeadersSpec<?> request, Class<T> type) {
         try {
             return request.exchange((sent, response) -> {
+                // 오류 응답은 여기서 끝낸다. 성공인 경우에만 스트림을 읽어 타입별 응답 검사를 수행한다.
                 checkError(response.getStatusCode().value(), response.getBody());
                 byte[] bytes = response.getBody().readNBytes(MAX_BODY + 1);
                 if (bytes.length == 0 || bytes.length > MAX_BODY)
@@ -184,9 +185,13 @@ public class LanguageLearningLevelTestClient {
     // 순차 배포 중 이전 LL에는 이 필드만 없다. 기존 필수 응답 필드는 계속 엄격히 검증한다.
     private LevelStatusResponseDto readStatus(byte[] bytes) throws IOException {
         var value = json.readTree(bytes);
+
+        // 이전 LL에서 이 필드를 보내지 않은 경우만 null로 추가한다. 이미 보낸 값은 그대로 둔다.
         if (value instanceof ObjectNode object && !object.has("selfSelectionAvailable")) {
             object.putNull("selfSelectionAvailable");
         }
+
+        // 선택 필드를 보완한 뒤 나머지 필수 값을 기존 역직렬화 설정으로 검사한다.
         return json.treeToValue(value, LevelStatusResponseDto.class);
     }
 

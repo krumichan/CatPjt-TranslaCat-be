@@ -13,27 +13,37 @@ final class WritingPlanContract {
     private WritingPlanContract() {
     }
 
+    // 정책과 최소·최대·기본 문항 수 및 페이지·작업 단위를 검증해 원래 설정 객체를 반환한다.
     static JsonNode config(JsonNode value) {
         requirePolicy(value);
+
+        // 정책을 먼저 확인해 수량에 맞는 버전인지 판별한다. 그 뒤 각 범위가 일관되는지 확인한다.
         int maximum = integer(value, "maxTargetItemCount");
         int minimum = integer(value, "minTargetItemCount");
         int initial = integer(value, "defaultTargetItemCount");
-        if (minimum < 1 || maximum < minimum || initial < minimum || initial > maximum
+        if (minimum < 1 || maximum < minimum
+                || initial < minimum || initial > maximum
                 || integer(value, "workerBatchSize") < 1 || integer(value, "pageSize") < 1)
             fail();
         return value;
     }
 
+    // 공개 전에 계획 미리보기의 참고 전용 정책과 수량만 확인한다. 개별 문항이나 참고 답안이 섞인 응답은 거부한다.
     static JsonNode preview(JsonNode value) {
         requireReferencePolicy(value);
         counts(value);
+
+        // 정책과 수량이 맞아도 미리보기에서 공개할 수 없는 문항·답안 필드가 있으면 계약 오류로 종료한다.
         if (value.has("items") || value.has("referenceAnswers"))
             fail();
         return value;
     }
 
+    // 계획 전체에서 문항 수, 제출·피드백 증거와 참고 답안 공개 조건을 검증한다. 계약 위반 시 502를 던진다.
     static JsonNode plan(JsonNode value) {
         requireReferencePolicy(value);
+
+        // 배열 순회 전에 요약 수와 버전이 맞는지 검사해 이후 개별 문항과 대조할 기준을 고정한다.
         int target = integer(value, "targetItemCount");
         int acquired = counts(value);
         int submitted = integer(value, "submittedItemCount");
@@ -75,6 +85,8 @@ final class WritingPlanContract {
                         fail();
                 }
             }
+
+            // 문항 공개 범위를 확인한 뒤 제출별 비점수 결과와 버전별 피드백 근거를 검사한다.
             for (JsonNode attempt : item.path("attempts")) {
                 if (!"REFERENCE_ONLY".equals(attempt.path("resultPolicy").asText())
                         || !attempt.path("evaluation").isNull())
@@ -141,6 +153,8 @@ final class WritingPlanContract {
                                     .asText()))
                 feedbackCompleted++;
         }
+
+        // 모든 문항에서 센 실제 제출·최신 피드백 수를 요약과 대조하고 나서 계획 상태를 확인한다.
         if (answered != submitted || feedbackCompleted != feedback)
             fail();
         String status = value.path("status").asText();
@@ -153,6 +167,7 @@ final class WritingPlanContract {
         return value;
     }
 
+    // 서버 교정 버전·해시와 선택적 제안 상태를 검증한다. 실패 응답에는 코드만 있고 제안 내용은 비어 있어야 한다.
     private static void validateServerRepairMetadata(JsonNode result) {
         // 서버 수리 identity와 선택 제안 상태를 분리한다. 실패한 선택 제안의 문구는 중계하지 않는다.
         if (!"server-repair-plan-v1".equals(result.path("repairPlanVersion").asText())
@@ -161,6 +176,8 @@ final class WritingPlanContract {
                 || !"curated-writing-meaning-contract-v1".equals(result.path("meaningContractVersion").asText())
                 || !result.path("meaningContractHash").asText().matches("[a-f0-9]{64}"))
             fail();
+
+        // 교정 계획과 의미 계약의 식별자를 확인한 뒤 선택 제안 결과의 상태와 코드 조합을 확인한다.
         String status = result.path("optionalSuggestionsStatus").asText();
         if (!Set.of("SUCCEEDED", "FAILED", "NOT_RUN_LIMIT", "NOT_APPLICABLE").contains(status))
             fail();
@@ -174,9 +191,11 @@ final class WritingPlanContract {
             fail();
     }
 
+    // 원문 답안과 요구 조건에 대해 피드백의 관찰·교정·대안을 검증한다. 정책 버전에서 추가된 항목만 해당 결과에 요구한다.
     private static void validateGroundedFeedback(
             JsonNode result, String answer, JsonNode requirements, String writingType, JsonNode intents) {
         java.util.Map<String, JsonNode> observations = new java.util.HashMap<>();
+        // 지원하는 버전별 검증 규칙을 정해 과거에 저장된 결과에 새 필드를 요구하지 않게 한다.
         boolean typed =
                 Set.of("curated-writing-feedback-v4", "curated-writing-feedback-v5", "curated-writing-feedback-v6",
                            "curated-writing-feedback-v7", "curated-writing-feedback-v8", "curated-writing-feedback-v9",
@@ -197,6 +216,8 @@ final class WritingPlanContract {
                         .contains(result.path("policyVersion").asText());
         Set<String> conditionIds = prescribed ? conditionAuthorities(writingType, intents) : Set.of();
         Set<String> referencedConditions = new HashSet<>();
+
+        // 교정이 참조할 관찰을 먼저 등록한다. 요구 ID가 유일하고 인용이 답안에 있는지 확인한 뒤 다음 단계로 넘긴다.
         for (JsonNode observation : result.path("observations")) {
             String id = observation.path("requirementId").asText();
             String evidence = observation.path("evidenceKind").asText();
@@ -319,6 +340,8 @@ final class WritingPlanContract {
                     fail();
             }
         }
+
+        // 필수 교정의 근거와 대상을 모두 확정한 다음 선택 제안이 같은 구간과 충돌하거나 의미를 바꾸는지 확인한다.
         for (JsonNode alternative : result.path("optionalAlternatives")) {
             if (!Set.of("EXPRESSION_ONLY", "HYPOTHETICAL_EXAMPLE").contains(alternative.path("suggestionKind").asText())
                     || alternative.path("original").asText().isEmpty()
@@ -362,7 +385,9 @@ final class WritingPlanContract {
         }
     }
 
+    // 한 충돌 항목의 인용들만 이어 붙여 교정 구간을 정확히 덮는지 검사한다. 위치를 하나로 정할 수 없으면 false다.
     private static boolean contiguousConflictQuotesCoverPatch(JsonNode part, JsonNode correction) {
+        // 인용을 모으기 전에 원문에서 교체 구간의 시작점을 하나로 확정한다.
         String segment = correction.path("original").asText();
         String patch = correction.path("patch").path("original").asText();
         String segmentId = correction.path("segmentId").asText();
@@ -380,8 +405,9 @@ final class WritingPlanContract {
             String quote = evidence.path("quote").asText();
             int start = segment.indexOf(quote);
             int end = start + quote.length();
-            if (quote.isBlank() || start < 0 || start != segment.lastIndexOf(quote) || start < patchStart
-                    || end > patchEnd || !utf16Boundary(segment, start) || !utf16Boundary(segment, end)
+            if (quote.isBlank() || start < 0 || start != segment.lastIndexOf(quote)
+                    || start < patchStart || end > patchEnd
+                    || !utf16Boundary(segment, start) || !utf16Boundary(segment, end)
                     || !seen.add(start + ":" + end))
                 return false;
             intervals.add(new int[] {start, end});
@@ -405,6 +431,7 @@ final class WritingPlanContract {
                 || !(Character.isHighSurrogate(text.charAt(index - 1)) && Character.isLowSurrogate(text.charAt(index)));
     }
 
+    // 가이드 작문의 비어 있지 않은 고유 요구에서 조건 ID를 구성한다. 다른 유형은 빈 집합을 반환한다.
     private static Set<String> conditionAuthorities(String writingType, JsonNode intents) {
         // 과제의 명시 지시와 제공 사실은 다른 권한이다. FREE의 개인 선택에는 P 권한이 없다.
         if (!"GUIDED".equals(writingType))
@@ -418,12 +445,15 @@ final class WritingPlanContract {
             if (!intent.asText().isBlank())
                 texts.add(intent.asText());
         }
+
+        // 중복을 먼저 제거한 수만큼 연속 ID를 만들어 피드백에서 참조할 수 있는 범위를 고정한다.
         Set<String> ids = new HashSet<>();
         for (int index = 1; index <= texts.size(); index++)
             ids.add("P" + index);
         return ids;
     }
 
+    // 요구를 나눈 항목의 인용·상태·권한을 검증하고 항목을 합친 원문과 관찰 결과가 일치해야 통과시킨다.
     private static void validateRequirementParts(
             JsonNode observation, String answer, JsonNode requirements, boolean prescribed, Set<String> conditionIds) {
         // 요소별 존재 근거로 집계한 상태를 확인한다. 부분 누락의 정상 근거는 parts 안에 남긴다.
@@ -466,6 +496,8 @@ final class WritingPlanContract {
                 }
             }
         }
+
+        // 모든 항목의 인용을 순서대로 모은 뒤 요구 ID가 가리키는 전체 문장과 대조한다.
         if (requirements.isArray() && !requirements.isEmpty()) {
             boolean matched = false;
             for (int index = 0; index < requirements.size(); index++) {
@@ -494,6 +526,8 @@ final class WritingPlanContract {
         }
         if (hasRelation(observation, "CONFLICT") != conflict || hasRelation(observation, "UNCERTAIN") != uncertain)
             fail();
+
+        // 근거가 있으면 집계한 구간 순서와 관찰의 인용을 대조해 다른 구간에 근거가 연결되지 않게 한다.
         if (!missing) {
             java.util.List<String> actual = new java.util.ArrayList<>();
             for (JsonNode segment : observation.path("segmentIds"))
@@ -525,12 +559,15 @@ final class WritingPlanContract {
         fail();
     }
 
+    // 문장 안의 유일한 원래 구간을 한 번 치환했을 때 지정한 전체 결과가 되는지 검증한다.
     private static void validatePatch(JsonNode action) {
         // 한 번 등장하는 원문 부분만 교체하고 나머지 문장 내용을 그대로 보존한다.
         JsonNode patch = action.path("patch");
         if (!action.path("original").isTextual() || !action.path("replacement").isTextual()
                 || !patch.path("original").isTextual() || !patch.path("replacement").isTextual())
             fail();
+
+        // 문자열 타입을 확인한 뒤 원문·치환을 계산해 이 구간 외의 글자가 바뀌지 않았음을 검사한다.
         String original = action.path("original").asText();
         String replacement = action.path("replacement").asText();
         String from = patch.path("original").asText();
@@ -542,6 +579,7 @@ final class WritingPlanContract {
             fail();
     }
 
+    // 피드백 v4의 관계 판정 값이 관찰 상태·누락 증거 종류와 일치하는지 검증한다.
     private static void validateRelations(JsonNode observation) {
         // v4의 관계 근거와 상태가 모순되면 사용자에게 충족으로 표시하지 않는다.
         JsonNode checks = observation.path("relationChecks");
@@ -549,6 +587,8 @@ final class WritingPlanContract {
             if (!Set.of("PRESERVED", "CONFLICT", "NOT_APPLICABLE", "UNCERTAIN").contains(checks.path(key).asText()))
                 fail();
         }
+
+        // 관계별 값이 허용 집합에 들면 충돌·불확실 판정으로 관찰 상태를 검증한다.
         String status = observation.path("status").asText();
         boolean conflict = hasRelation(observation, "CONFLICT");
         boolean uncertain = hasRelation(observation, "UNCERTAIN");
@@ -571,15 +611,19 @@ final class WritingPlanContract {
         return false;
     }
 
+    // 계획에 예약한 목표와 확보·남은 수량을 대조하고 유효한 확보 수를 반환한다.
     private static int counts(JsonNode value) {
         int target = integer(value, "targetItemCount");
         int acquired = integer(value, "acquiredItemCount");
         int remaining = integer(value, "remainingItemCount");
+
+        // 세 수를 정수로 읽은 뒤 확보 수가 목표 안에 있고 남은 수가 정확히 일치하는지 검증한다.
         if (target < 1 || acquired < 0 || acquired > target || remaining != target - acquired)
             fail();
         return acquired;
     }
 
+    // 숫자 타입인 32비트 정수 필드를 읽는다. 누락·문자열·범위 초과는 계약 오류다.
     private static int integer(JsonNode value, String key) {
         JsonNode number = value.path(key);
         if (!number.isIntegralNumber() || !number.canConvertToInt())

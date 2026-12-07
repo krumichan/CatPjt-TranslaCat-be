@@ -29,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class VoiceLanguagePairTest {
+    // 지원 언어 여섯 방향의 대문자 입력을 정규화해 세션에는 대상 언어, 단일 미디어 채널에는 원본 언어를 저장하는지 확인한다.
     @ParameterizedTest
     @CsvSource({"ko, ja", "ja, ko", "ko, en", "en, ko", "ja, en", "en, ja"})
     void manualSessionPersistsEverySupportedSourceAndTargetPair(String source, String target) {
@@ -57,6 +58,8 @@ class VoiceLanguagePairTest {
         verify(sessions).save(saved.capture());
         assertThat(saved.getValue().getTargetLanguage()).isEqualTo(target);
         assertThat(saved.getValue().getSourceLanguageMode()).isEqualTo(VoiceSourceLanguageMode.MANUAL);
+
+        // 세션 저장을 먼저 확인한 뒤 같은 객체와 연결된 원본 채널을 대조한다. 다른 채널이 덧붙지 않았는지도 검사한다.
         verify(channels).saveAll(argThat(values -> {
             var iterator = values.iterator();
             VoiceSessionChannel channel = iterator.next();

@@ -53,10 +53,9 @@ public class AccountBookChartService {
         List<AccountBookMonthlyChartItemResponseDto> months =
                 IntStream.rangeClosed(1, 12)
                         .mapToObj(month -> {
+                            // 同じ月の集計を合わせてから残高を求める。取引がない場合は収入と支出の双方を 0 にする。
                             BigDecimal incomeAmount = incomeAmountMap.getOrDefault(month, BigDecimal.ZERO);
-
                             BigDecimal expenseAmount = expenseAmountMap.getOrDefault(month, BigDecimal.ZERO);
-
                             BigDecimal balance = incomeAmount.subtract(expenseAmount);
 
                             BigDecimal expenseGoalAmount = goalAmountMap.get(month);

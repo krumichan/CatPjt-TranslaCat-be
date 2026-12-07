@@ -32,11 +32,20 @@ public class PushInstallationProperties {
         allowedProjects = value;
     }
 
+    /**
+     * 푸시 등록 스위치, 사용자별 기기 한도와 환경별 프로젝트 목록을 검사한다.
+     * @throws PushInstallationException 기능이 꺼졌거나 설정이 잘못된 경우
+     */
     public void requireConfigured() {
         // 기본값은 닫혀 있다. 실제 환경/프로젝트를 추정해 허용하지 않는다.
-        if (!enabled || maximumActivePerUser < 1 || maximumActivePerUser > 10 || allowedProjects == null
+        if (!enabled
+                || maximumActivePerUser < 1
+                || maximumActivePerUser > 10
+                || allowedProjects == null
                 || allowedProjects.isEmpty())
             throw notConfigured();
+
+        // 스위치와 한도 검사를 통과한 다음 목록 전체가 지원 환경과 프로젝트 UUID로 구성됐는지 검사한다.
         for (var entry : allowedProjects.entrySet()) {
             if (entry.getKey() == null || !Set.of("development", "preview", "production").contains(entry.getKey())
                     || entry.getValue() == null || entry.getValue().isEmpty()

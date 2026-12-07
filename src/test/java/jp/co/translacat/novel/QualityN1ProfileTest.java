@@ -20,22 +20,26 @@ class QualityN1ProfileTest {
     private static final String IDENTITY = "gpt-6.1-sol|sol-6.1-low-v1|2026-10-04.1|low|32768|default|progressive-a-v1";
     private static final String FINGERPRINT = "5ef72db531b91ed428a9afefe0b0d7c43844df1369bc75862bc3cb3c37b5c7a7";
 
+    // 호스트가 제공하는 설정값을 제외하고 제품 설정을 실제 Spring 구성에 바인딩하는 테스트 실행기를 반환한다.
     private ApplicationContextRunner runner() {
         // 준비: 실제 Spring 설정 파일을 읽되 작업자 환경의 키나 외부 설정은 가져오지 않는다.
         return new ApplicationContextRunner()
                 .withInitializer(context -> {
                     context.getEnvironment().getPropertySources().remove("systemEnvironment");
                     context.getEnvironment().getPropertySources().remove("systemProperties");
+                    // 호스트 속성을 제거한 뒤 제품 설정을 읽는다. 이후 합성 AI 키를 주입해 시작만 확인한다.
                     new ConfigDataApplicationContextInitializer().initialize(context);
                 })
                 .withUserConfiguration(ProfileBeans.class)
                 .withPropertyValues("NOVEL_AI_SERVER_API_KEY=synthetic-novel-key-for-config-only");
     }
 
+    // 내장 구성의 AI 모델·계획 옵션과 기존 실행 지문을 읽고 짧고 긴 원문의 실제 청크 계획을 검증한다.
     @Test
     void embeddedConfigurationBindsRealAiIdentityPlannerAndExistingFixedFingerprint() {
         runner().run(context -> {
             assertThat(context).hasNotFailed();
+            // 설정 바인딩이 완료된 후 어댑터와 계획 설정에서 실제 실행 정책을 계산한다.
             var ai = context.getBean(OpenAiExecutionAdapter.class);
             var settings = context.getBean(NovelExecutionSettings.class);
             var options = settings.options(ai);
@@ -73,6 +77,7 @@ class QualityN1ProfileTest {
         });
     }
 
+    // 내장 소설 설정에는 별도 DB·게이트웨이 전환 속성이 필요 없고 AI 키가 비어 있으면 시작에서 실패한다.
     @Test
     void embeddedPolicyRequiresAuthenticationWithoutCreatingSeparateDatabase() {
         runner().run(context -> {
@@ -87,17 +92,21 @@ class QualityN1ProfileTest {
             // 검증: 모델 호출 없이 구성하며 필수키 누락은 시작 시점에 실패한다.
             assertThat(context).hasSingleBean(OpenAiExecutionAdapter.class);
         });
+
+        // 정상 구성값을 읽는 것을 확인한 뒤 키만 비워 필수 설정 검증을 독립적으로 실행한다.
         runner().withPropertyValues("novel.ai.api-key=").run(context -> {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure()).hasRootCauseMessage("NOVEL_AI_API_KEY_REQUIRED");
         });
     }
 
+    // 항상 활성화된 읽기 진입점에서도 선택된 모델·품질 지문과 번역 시간 한도가 유지된다.
     @Test
     void alwaysAvailableReaderPreservesSelectedQualityPolicy() {
         runner().run(context -> {
             assertThat(context).hasNotFailed();
             var ai = context.getBean(OpenAiExecutionAdapter.class);
+            // 어댑터의 실제 모델 정보를 바탕으로 품질 옵션을 확인하고 과거 활성화 플래그가 필요하지 않은지 검증한다.
             var options = context.getBean(NovelExecutionSettings.class).options(ai);
             assertThat(ai.model()).isEqualTo("gpt-6.1-sol");
             assertThat(ai.maxOutputTokens()).isEqualTo(32768);

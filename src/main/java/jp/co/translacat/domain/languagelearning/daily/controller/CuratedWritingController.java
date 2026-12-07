@@ -57,11 +57,15 @@ public class CuratedWritingController {
                 client().curatedReplace(SecurityUtil.getLoginUserId(principal), setId, request.rePractice()));
     }
 
+    // 큐레이션 작문 세트와 답안을 처리하는 원격 클라이언트를 반환한다. 연결이 비활성화되면 503을 반환할 예외를 던진다.
     private LanguageLearningWritingClient client() {
         var value = clients.getIfAvailable();
+
+        // 빈 공급자는 기능이 꺼진 상태다. 호출 전에 503을 결정해 동일한 오류를 유지한다.
         if (value == null)
             throw new LanguageLearningServiceException(HttpStatus.SERVICE_UNAVAILABLE, "LL_WRITING_REMOTE_DISABLED",
                     "Writing 서비스 연결이 비활성화되어 있습니다.");
+
         return value;
     }
 

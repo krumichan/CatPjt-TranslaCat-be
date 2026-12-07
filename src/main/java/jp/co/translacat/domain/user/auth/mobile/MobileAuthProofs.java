@@ -13,6 +13,7 @@ final class MobileAuthProofs {
     private MobileAuthProofs() {
     }
 
+    // 앱에 한 번 보낼 교환 코드 원문을 URL 안전 문자열로 만든다. 승인 요청에는 별도로 계산한 해시를 저장한다.
     static String issueCode() {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);

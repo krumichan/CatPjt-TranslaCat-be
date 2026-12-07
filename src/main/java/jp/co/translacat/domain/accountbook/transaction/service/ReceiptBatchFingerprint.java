@@ -22,6 +22,7 @@ public class ReceiptBatchFingerprint {
                 append(canonical, null);
                 return;
             }
+            // 비어 있지 않은 항목은 화면 식별·분류 값을 먼저 기록하고 결제와 검토 문맥을 뒤따라 붙인다.
             append(canonical, normalized(item.receiptId()));
             append(canonical, normalized(item.title()));
             append(canonical, normalized(item.storeName()));
@@ -35,6 +36,7 @@ public class ReceiptBatchFingerprint {
                 append(canonical, null);
             else
                 item.paymentBreakdown().forEach(payment -> {
+                    // 빈 결제 항목도 순서대로 표시하고 실제 결제는 유형·금액·근거를 고정된 순서로 기록한다.
                     if (payment == null)
                         append(canonical, null);
                     else {

@@ -89,6 +89,7 @@ class AccountAuthPersistenceTest {
     @Autowired EntityManagerFactory entityManagerFactory;
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
 
+    // 각 테스트에서 계정과 연동된 인증 상태를 초기화하고 현재 UTC 날짜의 메일 할당량을 준비한다.
     @BeforeEach
     void prepare() {
         // 준비: 테스트 자체 트랜잭션 없이 각 서비스의 실제 커밋/롤백 경계를 확인한다.
@@ -107,6 +108,7 @@ class AccountAuthPersistenceTest {
         reset(google);
     }
 
+    // 메일 증명으로 가입한 사용자가 로그인·토큰 갱신이 가능하고 저장된 비밀번호·생년월일 등은 공개 JSON에 노출되지 않는지 검증한다.
     @Test
     void verifiedRegistrationCreatesPrivateAccountAndProfileAndAllowsLoginRefresh() throws Exception {
         // 준비: SMTP 대신 코드만 전달하는 fake를 사용하고 인증/저장 서비스는 실제 구현을 사용한다.
@@ -116,6 +118,8 @@ class AccountAuthPersistenceTest {
 
         // 실행
         User created = userService.register(registration(emailAddress, "Nickname", proof));
+
+        // 가입에서 사용자를 먼저 커밋한 후 같은 주소의 로그인과 갱신을 차례로 수행한다.
         var tokens = userService.authentication(login(emailAddress, "long-password-2026"));
         var refreshed = userService.refreshAccessToken(tokens.getRefreshToken());
 
@@ -133,6 +137,7 @@ class AccountAuthPersistenceTest {
                 .isInstanceOf(AuthException.class);
     }
 
+    // 가입 중 프로필 저장 단계가 실패하면 사용자도 사라지고 메일 증명은 재사용할 수 있는 상태로 남는지 검증한다.
     @Test
     void profileFailureRollsBackNewUserAndEmailProofTogether() throws Exception {
         // 준비: 회원 저장 뒤 프로필 저장 단계에서만 실패하는 테스트 DB 제약이다.
@@ -155,6 +160,7 @@ class AccountAuthPersistenceTest {
         }
     }
 
+    // Google 재인증과 이메일 확인 뒤 추가된 비밀번호가 기존 Google 계정과 같은 사용자·공개 ID를 사용하는지 검증한다.
     @Test
     void googleReauthenticationAndEmailProofAddPasswordToSameAccount() throws Exception {
         // 준비
@@ -165,6 +171,8 @@ class AccountAuthPersistenceTest {
             return new GoogleIdentityVerifier.Identity(
                     "original-sub", original.getEmail(), "Provider name", intent.nonce());
         });
+
+        // 재인증을 끝내고 현재 계정의 이메일 증명을 발급받아 두 증명을 같은 사용자에게 묶는다.
         var reauth = accounts.completeGoogle(original.getId(), intent.intentToken(), "signed-token");
         var challenge = accounts.sendPasswordChallenge(original.getId());
         String proof = email.verify(challenge.challengeId(), sender.codes.get(original.getEmail())).verificationToken();
@@ -182,12 +190,12 @@ class AccountAuthPersistenceTest {
         assertThat(throughGoogle.getUsername()).isEqualTo("Original nickname");
         assertThat(challenges.findById(challenge.challengeId()).orElseThrow().getConsumedAt()).isNotNull();
         assertThat(grants.findAll()).singleElement().satisfies(grant -> assertThat(grant.getConsumedAt()).isNotNull());
-        assertThatThrownBy(()
-                                   -> accounts.addPassword(original.getId(), "replacement-password", proof,
-                                           (String) reauth.get("reauthToken")))
+        assertThatThrownBy(() -> accounts.addPassword(
+                original.getId(), "replacement-password", proof, (String) reauth.get("reauthToken")))
                 .isInstanceOf(AuthException.class);
     }
 
+    // DB에서 비밀번호 저장 오류가 나면 사용자 변경과 재인증·이메일 두 증명의 소비가 함께 롤백되는지 검증한다.
     @Test
     void passwordWriteFailureRollsBackBothConsumedProofs() {
         // 준비: 비밀번호 저장 실패를 DB 제약으로 강제한다.
@@ -216,12 +224,15 @@ class AccountAuthPersistenceTest {
         }
     }
 
+    // 같은 Google 응답으로 동시에 연결을 마치려는 두 요청에서 하나만 증명을 소비하는지 실제 DB로 검증한다.
     @Test
     void concurrentCompletionConsumesIntentOnlyOnce() throws Exception {
         // 준비: 두 요청이 같은 유효한 Google 응답을 확보한 뒤 DB 잠금을 경쟁한다.
         User user = users.saveAndFlush(User.createLocalUser(
                 "linked@example.com", passwords.encode("long-password-2026"), "Nickname", Role.USER, "TCAT-LINK0001"));
         var intent = accounts.startGoogle(user.getId(), GoogleAuthPurpose.LINK, "long-password-2026");
+
+        // 두 워커 모두 외부 검증까지 마친 뒤 행 잠금을 경쟁시키도록 조회 경계에 대기점을 둔다.
         CountDownLatch verified = new CountDownLatch(2);
         when(google.verify(any())).thenAnswer(call -> {
             verified.countDown();
@@ -246,6 +257,7 @@ class AccountAuthPersistenceTest {
         }
     }
 
+    // 같은 Google subject에 대한 사용자 행 두 개를 DB 제약이 거부하는지 검증한다.
     @Test
     void databaseRejectsOneGoogleSubjectOnMultipleUsers() {
         // 준비
@@ -257,6 +269,7 @@ class AccountAuthPersistenceTest {
         assertThat(users.count()).isEqualTo(1);
     }
 
+    // 유효한 두 연결 증명이 경합해도 오래된 사용자 조회를 통해 먼저 완료한 Google 연결을 바꿀 수 없는지 검증한다.
     @Test
     void distinctLinkIntentsCannotOverwriteAConnectionFromStaleAuthenticatedUsers() throws Exception {
         // 준비: 같은 사용자의 두 요청이 연결 전 User를 각각 OSIV 캐시에 보관한다.
@@ -264,12 +277,15 @@ class AccountAuthPersistenceTest {
                 passwords.encode("long-password-2026"), "Nickname", Role.USER, "TCAT-STALE001"));
         var firstIntent = accounts.startGoogle(user.getId(), GoogleAuthPurpose.LINK, "long-password-2026");
         var secondIntent = accounts.startGoogle(user.getId(), GoogleAuthPurpose.LINK, "long-password-2026");
+
+        // 요청마다 다른 subject와 nonce를 유지하되 양쪽이 동시에 연결 가능한 시점에 도달하게 한다.
         CountDownLatch verified = new CountDownLatch(2);
         when(google.verify(any())).thenAnswer(call -> {
             verified.countDown();
             if (!verified.await(10, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("second stale-user request did not start");
             }
+
             boolean first = "token-first".equals(call.getArgument(0));
             return new GoogleIdentityVerifier.Identity(first ? "subject-first" : "subject-second", user.getEmail(),
                     "Google", first ? firstIntent.nonce() : secondIntent.nonce());
@@ -292,6 +308,7 @@ class AccountAuthPersistenceTest {
         }
     }
 
+    // 인증에 쓰인 캐시에 비밀번호가 없어도 다른 요청이 먼저 커밋한 해시를 잠금 후 다시 읽어 보존하는지 검증한다.
     @Test
     void staleAuthenticatedUserCannotOverwritePasswordAddedByAnotherRequest() {
         // 준비: 비밀번호 없는 계정에 유효한 재인증/이메일 증명을 마련한다.
@@ -351,10 +368,12 @@ class AccountAuthPersistenceTest {
                 json.writeValueAsBytes(Map.of("email", email, "password", password)), UserLoginRequestDto.class);
     }
 
+    // 고정 모의 Google 토큰을 사용해 연결 결과 또는 공개 오류 코드를 반환한다.
     private String completeOutcome(Long userId, String intent) {
         return completeOutcome(userId, intent, "signed-token");
     }
 
+    // OSIV에 해당하는 요청 캐시에서 인증한 사용자로 연결을 실행한 뒤 결과를 돌려주고 캐시를 정리한다.
     private String completeOutcome(Long userId, String intent, String idToken) {
         // 웹 OSIV처럼 요청 전체에 같은 EntityManager를 두어 사전 조회의 캐시 오염도 재현한다.
         var entityManager = entityManagerFactory.createEntityManager();
@@ -430,6 +449,7 @@ class AccountAuthPersistenceTest {
             return new AuthSessionService(sessions, users, jwt);
         }
 
+        // 실제 저장 사용자 조회와 BCrypt 대조를 사용하는 시험 로그인 인증기를 구성한다.
         @Bean
         AuthenticationManager authenticationManager(UserRepository users, PasswordEncoder encoder) {
             DaoAuthenticationProvider provider = new DaoAuthenticationProvider(new MyUserDetailsService(users));

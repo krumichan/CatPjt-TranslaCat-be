@@ -66,10 +66,12 @@ class ImageTranslationInput {
         return new Prepared(pages, issues, null);
     }
 
-    // 준비한 링크 페이지를 내려받아 같은 검증·저장 경계를 통과시킨다.
+    // 준비된 링크 페이지를 내려받아 형식과 크기를 검증하고 원본에 저장한다. 저장이 완료된 뒤 페이지의 이미지 정보와 해시를 갱신한다.
     void acquire(UUID jobId, Page page) throws IOException {
         byte[] bytes = links.acquire(page.sourcePath);
         ImageInfo image = inspect(bytes, null);
+
+        // 원본 검증이 끝나면 저장을 먼저 확정하고, 저장한 바이트와 일치하는 메타데이터를 페이지에 붙인다.
         assets.put(jobId, page.objectId, new ByteArrayInputStream(bytes), bytes.length);
         page.image = image;
         page.sha256 = hash(bytes);
@@ -82,11 +84,13 @@ class ImageTranslationInput {
         }
     }
 
-    // 업로드 파일마다 타입 선언과 실측 타입을 대조하고 사용자가 제외 사유를 볼 수 있게 한다.
+    // 고정된 원본 객체를 파일 선언과 대조해 정상 이미지만 페이지로 추가한다. 이미지 검증 실패는 개별 제외 사유를 남기며, 원본 읽기 오류는 호출자에게 전달한다.
     private void prepareFiles(Job job, List<Page> pages, List<InputIssue> issues) throws IOException {
         for (Input input : job.inputs) {
             FileRequest file = input.declaration();
             byte[] bytes = imageBytes(job.id, input.objectId());
+
+            // 원본 읽기와 이미지 검증을 분리해 형식 오류만 파일별 제외 사유로 기록한다.
             try {
                 ImageInfo info = inspect(bytes, file.contentType());
                 pages.add(newPage(input.objectId(), file.fileName(), info, bytes));
@@ -96,7 +100,7 @@ class ImageTranslationInput {
         }
     }
 
-    // 디스크에 경로를 풀지 않고 압축 엔트리 이름·실제 해제 바이트·장수를 제한한다.
+    // ZIP을 스트림에서 읽어 이미지 페이지와 제외 사유를 채운다. 이름 중복·해제 용량·항목 수를 점검하며 아카이브 경로를 로컬 파일에 쓰지 않는다.
     private void prepareZip(Job job, List<Page> pages, List<InputIssue> issues) throws IOException {
         Set<String> names = new HashSet<>();
         int unpacked = 0;
@@ -109,6 +113,7 @@ class ImageTranslationInput {
                 if (++count > MAX_ENTRY_COUNT) {
                     throw inputLimit();
                 }
+                // 정규화한 항목 이름의 중복을 확인한 뒤, 디렉터리 엔트리라도 데이터가 섞여 있지 않은지 검사한다.
                 String path = zipName(entry.getName(), entry.isDirectory());
                 if (!names.add(path.toLowerCase(Locale.ROOT))) {
                     throw invalidArchive();
@@ -121,6 +126,7 @@ class ImageTranslationInput {
                     }
                     continue;
                 }
+                // 압축 선언의 크기에 기대지 않고, 현재 이미지 한도와 남은 전체 해제 용량 안에서 실제 바이트를 읽는다.
                 byte[] bytes = limit(archive, Math.min(MAX_IMAGE_BYTES, MAX_EXPANDED_BYTES - unpacked));
                 unpacked += bytes.length;
                 prepareEntry(job.id, path, bytes, pages, issues);
@@ -162,7 +168,7 @@ class ImageTranslationInput {
         pages.add(newPage(objectId, path, image, bytes));
     }
 
-    // ZIP 내 경로의 모든 요소를 검증한다. 상대 경로를 로컬 경로로 사용하지 않는다.
+    // ZIP 경로를 NFC로 정규화하고 각 이름 요소를 검증한 문자열을 반환한다. 이 경로는 페이지 표시 및 식별 자료에 쓰인다.
     private static String zipName(String original, boolean directory) {
         String path = Normalizer.normalize(original, Normalizer.Form.NFC);
         if (directory && path.endsWith("/")) {
@@ -171,6 +177,7 @@ class ImageTranslationInput {
         if (path.length() > 255 || path.indexOf('\\') >= 0 || path.indexOf(':') >= 0) {
             throw invalidArchive();
         }
+        // 상대 폴더 형태는 표시용으로 유지하면서 빈 요소나 잘못된 이름을 개별 구성 요소에서 거절한다.
         for (String component : path.split("/", -1)) {
             if (!safeFileName(component)) {
                 throw invalidArchive();
@@ -186,9 +193,10 @@ class ImageTranslationInput {
                 && value.chars().noneMatch(Character::isISOControl);
     }
 
-    // 헤더 실측 크기를 제한한 뒤 PNG/JPEG의 이미지 디코딩을 확인한다.
+    // 바이트의 이미지 형식과 실측 크기를 검증해 메타데이터를 반환한다. 선언한 타입과 불일치하거나 이미지가 잘못된 경우 실패로 분류한다.
     static ImageInfo inspect(byte[] bytes, String declaredType) {
         try {
+            // 이미지 디코더를 호출하기 전에 직접 확인한 타입을 선언된 타입과 대조한다.
             boolean png = starts(bytes, 0, PNG_SIGNATURE);
             boolean jpeg = bytes.length > 2 && (bytes[0] & 255) == 255 && (bytes[1] & 255) == 216;
             boolean webp = marker(bytes, 0, "RIFF") && marker(bytes, 8, "WEBP");
@@ -201,6 +209,7 @@ class ImageTranslationInput {
             if (webp) {
                 return webpInfo(bytes);
             }
+            // 헤더에서 방향과 크기를 먼저 얻고 치수 제한을 통과한 PNG나 JPEG만 실제로 디코딩한다.
             int orientation = png ? pngOrientation(bytes) : jpegOrientation(bytes);
             try (var stream = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
                 var readers = ImageIO.getImageReaders(stream);
@@ -222,7 +231,7 @@ class ImageTranslationInput {
         }
     }
 
-    // PNG의 APNG 표시를 거절하고 선택적 EXIF 방향을 읽는다.
+    // 정지 PNG의 청크 길이와 종료를 검증하면서 EXIF 방향을 읽는다. 방향은 없으면 1이며 애니메이션 표시가 있으면 형식 오류를 반환한다.
     private static int pngOrientation(byte[] bytes) {
         int orientation = 1;
         int offset = 8;
@@ -231,6 +240,8 @@ class ImageTranslationInput {
             if (length < 0 || length > bytes.length - offset - 12) {
                 throw invalidImage();
             }
+
+            // 길이가 유효한 청크에서만 애니메이션·EXIF·종료 표식을 해석한다.
             if (marker(bytes, offset + 4, "acTL")) {
                 throw new WorkFailure("UNSUPPORTED_MEDIA_TYPE", Stage.VALIDATE, false);
             }
@@ -245,7 +256,7 @@ class ImageTranslationInput {
         throw invalidImage();
     }
 
-    // JPEG 시작 구역의 APP1 EXIF 방향을 읽는다.
+    // JPEG 헤더에서 APP1 EXIF 방향을 찾는다. 방향이 없으면 1을 반환하며 선언된 구간이 바이트 범위를 넘으면 이미지 오류를 돌려준다.
     private static int jpegOrientation(byte[] bytes) {
         int offset = 2;
         while (offset + 4 <= bytes.length && (bytes[offset] & 255) == 255) {
@@ -253,6 +264,7 @@ class ImageTranslationInput {
             if (marker == 218 || marker == 217) {
                 break;
             }
+            // APP1인지 보기 전에 구간 길이와 실제 바이트 범위를 확인한다.
             int length = ((bytes[offset + 2] & 255) << 8) | (bytes[offset + 3] & 255);
             if (length < 2 || length > bytes.length - offset - 2) {
                 throw invalidImage();
@@ -266,7 +278,7 @@ class ImageTranslationInput {
         return 1;
     }
 
-    // WebP의 정지 프레임 타입과 방향을 컨테이너 한도 안에서 검증한다.
+    // WebP 컨테이너에서 단일 프레임의 크기와 선택적 EXIF 방향을 읽는다. 실행 시점의 이미지 한도를 넘거나 컨테이너가 유효하지 않으면 실패한다.
     private static ImageInfo webpInfo(byte[] bytes) {
         int width = 0;
         int height = 0;
@@ -276,6 +288,8 @@ class ImageTranslationInput {
         if (uint32le(bytes, 4) != bytes.length - 8L) {
             throw invalidImage();
         }
+
+        // 컨테이너의 길이를 확인한 뒤 각 청크에서 크기와 방향을 얻고, 애니메이션 청크는 거절한다.
         while (offset <= bytes.length - 8) {
             long size = uint32le(bytes, offset + 4);
             int start = offset + 8;
@@ -309,6 +323,8 @@ class ImageTranslationInput {
             } else if (marker(bytes, offset, "EXIF")) {
                 orientation = exifOrientation(bytes, start, (int) size);
             }
+
+            // 홀수 길이 청크의 패딩을 건너뛰어 다음 헤더를 올바른 위치에서 읽는다.
             offset = start + (int) size + (int) (size & 1);
         }
         if (!frame || offset != bytes.length) {
@@ -317,7 +333,7 @@ class ImageTranslationInput {
         return dimensions("image/webp", width, height, orientation);
     }
 
-    // TIFF IFD0의 방향만 읽으며 다른 EXIF 내용은 처리하지 않는다.
+    // EXIF TIFF의 첫 디렉터리에서 단일 방향 태그를 찾는다. 헤더와 항목이 확인되지 않으면 기본 방향 1을 반환한다.
     private static int exifOrientation(byte[] bytes, int start, int length) {
         if (length < 8) {
             return 1;
@@ -326,6 +342,8 @@ class ImageTranslationInput {
             start += 6;
             length -= 6;
         }
+
+        // EXIF 접두사를 제외한 TIFF 범위에서 먼저 바이트 순서를 결정한다. 첫 디렉터리 위치는 같은 기준으로 읽는다.
         ByteBuffer tiff = ByteBuffer.wrap(bytes, start, length).slice();
         if (tiff.get(0) == 'I' && tiff.get(1) == 'I') {
             tiff.order(ByteOrder.LITTLE_ENDIAN);
@@ -336,6 +354,7 @@ class ImageTranslationInput {
         if (tiff.getShort(2) != 42 || directory < 8 || directory > length - 2) {
             return 1;
         }
+        // 디렉터리 위치를 확인한 뒤 완전히 들어 있는 항목만 훑고 스키마에 맞는 방향 값을 사용한다.
         int count = tiff.getShort(directory) & 65535;
         for (int index = 0; index < count; index++) {
             int entry = directory + 2 + index * 12;
@@ -349,18 +368,22 @@ class ImageTranslationInput {
         return 1;
     }
 
-    // 회전 보정 이후의 너비, 높이 및 픽셀 한도에 맞는지 검사한다.
+    // EXIF 방향을 적용한 너비와 높이로 치수 제한을 검사한 뒤 실제 처리할 이미지 정보를 반환한다.
     private static ImageInfo dimensions(String type, int width, int height, int orientation) {
         if (orientation >= 5 && orientation <= 8) {
             return dimensions(type, height, width, 1);
         }
-        if (width < 1 || height < 1 || width > 4096 || height > 24_000 || (long) width * height > 20_000_000L) {
+
+        // 회전 방향을 반영한 치수로 판단해야 가로·세로 한도가 실제 디코딩 방향과 일치한다.
+        if (width < 1 || height < 1
+                || width > 4096 || height > 24_000
+                || (long) width * height > 20_000_000L) {
             throw inputLimit();
         }
         return new ImageInfo(type, width, height);
     }
 
-    // 고정된 최대 길이만 읽으며 추가 바이트가 있으면 전체 작업을 제한한다.
+    // 스트림에서 상한 이하의 원본을 읽는다. 상한을 넘겼는지 판별하려고 한 바이트 더 읽고, 초과하면 입력 제한 오류를 던진다.
     static byte[] limit(InputStream source, int max) throws IOException {
         byte[] bytes = source.readNBytes(max + 1);
         if (bytes.length > max) {
@@ -369,7 +392,7 @@ class ImageTranslationInput {
         return bytes;
     }
 
-    // 표시 이름과 불변 원본의 식별자를 새 페이지에 연결한다.
+    // 서버 원본 식별자와 표시 이름에서 새 페이지를 만들고 실제 원본 바이트의 해시를 보관한다.
     static Page newPage(UUID objectId, String name, ImageInfo image, byte[] bytes) {
         Page page = new Page();
         page.id = UUID.randomUUID();
@@ -380,7 +403,7 @@ class ImageTranslationInput {
         return page;
     }
 
-    // 숫자 구간은 정수, 나머지는 대소문자 구분 없이 비교한다.
+    // 연속 숫자는 정수 크기로, 그 밖의 구간은 대소문자 구분 없이 비교한다. 먼저 달라진 구간이 두 이름의 순서를 결정한다.
     private static int naturalOrder(String left, String right) {
         var leftWords = SORT_WORD.matcher(left);
         var rightWords = SORT_WORD.matcher(right);
@@ -388,6 +411,7 @@ class ImageTranslationInput {
             if (!rightWords.find()) {
                 return 1;
             }
+            // 대응하는 구간을 찾은 후 숫자와 문자열을 각각의 규칙으로 비교해야 페이지 2가 페이지 10 앞에 온다.
             String leftWord = leftWords.group();
             String rightWord = rightWords.group();
             boolean numeric = Character.isDigit(leftWord.charAt(0)) && Character.isDigit(rightWord.charAt(0));
@@ -401,7 +425,7 @@ class ImageTranslationInput {
         return rightWords.find() ? -1 : 0;
     }
 
-    // 확장자는 표시 후보를 빠르게 걸러 내는 데만 사용한다.
+    // 이름 확장자가 지원 이미지에 해당하면 후보 MIME 타입을 반환한다. 실제 이미지 타입과의 일치는 inspect에서 검사한다.
     private static String extensionType(String name) {
         String lower = name.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".jpeg") || lower.endsWith(".jpg")) {

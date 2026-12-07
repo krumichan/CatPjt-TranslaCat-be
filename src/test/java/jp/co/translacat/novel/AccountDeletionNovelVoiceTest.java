@@ -48,6 +48,7 @@ class AccountDeletionNovelVoiceTest {
     private final String operationId = UUID.randomUUID().toString();
     private final EpisodeKey sourceKey = new EpisodeKey("syosyetu", "n123aa", "1");
 
+    // 테스트마다 격리된 H2와 합성 계정을 설정한다. 번역·합성 저장소는 동일 사용자 상태 잠금을 사용한다.
     @BeforeEach
     void prepare() {
         // 준비: 새 H2 catalog와 synthetic 사용자만 사용한다. 운영 DB/객체 저장소에는 연결하지 않는다.
@@ -60,12 +61,15 @@ class AccountDeletionNovelVoiceTest {
         jdbc = new JdbcTemplate(db);
         jdbc.execute("CREATE TABLE `user`(id BIGINT PRIMARY KEY,account_state VARCHAR(24))");
         jdbc.update("INSERT INTO `user` VALUES(7,'ACTIVE'),(9,'ACTIVE')");
+
+        // 삭제 스키마와 사용자 상태가 들어간 뒤 계정 fence를 만들어 각 저장소에 공유한다.
         manager = new DataSourceTransactionManager(db);
         fence = new NovelAccountFence(jdbc, manager);
         novels = new NovelStore(jdbc, manager, new ObjectMapper(), fence);
         assets = new NovelAudioAssetStore(jdbc, fence);
     }
 
+    // 정상 스키마의 선행 검사를 통과한 뒤 과거 테이블 누락과 소유권 컬럼 누락을 각각 독립적으로 거절하는지 검증한다.
     @Test
     void novelReadinessRejectsMissingHistoricalTableAndMissingCleanupColumn() {
         // 준비: 완전한 현재 스키마는 접수 준비 검사를 통과한다.
@@ -83,6 +87,7 @@ class AccountDeletionNovelVoiceTest {
         assertThatThrownBy(second::requireReady).isInstanceOf(org.springframework.dao.DataAccessException.class);
     }
 
+    // 음성 소유 범위를 확인하는 세션 참조 컬럼이 없으면 삭제 전 준비 검사가 실패하는지 검증한다.
     @Test
     void voiceReadinessRejectsIncompleteOwnershipColumnsBeforeDeletion() {
         // 준비: 계정별 삭제에 필요한 실제 연결 컬럼을 가진 독립 Voice fixture다.
@@ -93,11 +98,12 @@ class AccountDeletionNovelVoiceTest {
         var cleanup = new VoiceAccountDeletionCleanup(jdbc, manager, mock(VoiceConnectionRegistry.class));
         cleanup.requireReady();
 
-        // 실행·검증
+        // 정상 구조를 먼저 검증하고 세그먼트 연결 컬럼만 바꿔 정확한 실패 조건을 확인한다.
         jdbc.execute("ALTER TABLE voice_segment RENAME COLUMN session_id TO historical_session");
         assertThatThrownBy(cleanup::requireReady).isInstanceOf(org.springframework.dao.DataAccessException.class);
     }
 
+    // 객체 쓰기 유예와 삭제 실패 중에 영속 큐 및 spool을 유지하고 모든 시도의 객체·파일이 삭제된 뒤에만 완료하는지 검증한다.
     @Test
     void audioDeletionKeepsDurableQueueUntilObjectsAndSpoolAreActuallyRemoved() throws Exception {
         // 준비: 개인 합성 시도 두 개의 객체 키와 spool을 만들어 삭제 실패를 한 번 발생시킨다.
@@ -130,6 +136,7 @@ class AccountDeletionNovelVoiceTest {
         assertThat(cleanup.clean(operation())).isTrue();
     }
 
+    // 탈퇴 접수 직후 신규 작업과 음성 업로드를 차단하고 정리 후에도 늦은 번역·링크 쓰기가 삭제된 데이터를 되살리지 않는지 검증한다.
     @Test
     void withdrawalFencesNewJobsAndLateAudioOrTranslationResults() {
         // 준비: 활동 중 사용자에게 개인 번역 작업과 합성 소유권을 부여한다.
@@ -157,6 +164,7 @@ class AccountDeletionNovelVoiceTest {
         assertThat(count("novel_audio_segment_link")).isZero();
     }
 
+    // 불확실한 원격 PUT이 있었으면 유예 만료와 객체 삭제 성공 뒤에도 완료를 미루고 삭제 대상을 보존하는지 검증한다.
     @Test
     void uncertainObjectWriteNeverBecomesCompletedMerelyBecauseTimePassedOrDeletionSucceeded() {
         // 준비: 외부 PUT 결과가 불명확했던 시도를 별도 commit으로 남긴다.
@@ -185,6 +193,7 @@ class AccountDeletionNovelVoiceTest {
         assertThat(objects.deleted).hasSize(2);
     }
 
+    // 탈퇴 계정만 보던 목록 번역을 정리하고 다른 계정이 참조하는 번역은 최초 계정의 trace·진단·소유자 없이 보존하는지 검증한다.
     @Test
     void sharedCatalogCopiesAreKeptWithoutDepartingOwnerAttribution() {
         // 준비: 한 캐시를 서로 다른 두 사람의 목록이 참조하고 별도 개인 캐시는 혼자 참조한다.
@@ -212,6 +221,7 @@ class AccountDeletionNovelVoiceTest {
                 .isEqualTo("{}");
     }
 
+    // 기존 쓰기가 잡은 사용자 행 잠금으로 탈퇴 접수가 대기하며, 접수 완료 후에는 새 쓰기 콜백이 실행되지 않는지 검증한다.
     @Test
     void acceptedWithdrawalWaitsForPriorWriteAndRejectsSubsequentWrites() throws Exception {
         // 준비: 이미 시작된 저장이 사용자 행 잠금을 유지하는 동안 삭제 접수를 동시에 시도한다.
@@ -250,6 +260,7 @@ class AccountDeletionNovelVoiceTest {
         }
     }
 
+    // 탈퇴 계정의 세션·자식·사용량만 정리하고, 다른 사용자는 세션과 활성 상태를 보존하는지 검증한다.
     @Test
     void voiceCleanupDeletesChildrenAndClosesOnlyDepartingUsersSessions() {
         // 준비: 다른 사용자의 이력은 FK와 함께 남겨 소유 범위를 검증한다.
@@ -267,11 +278,11 @@ class AccountDeletionNovelVoiceTest {
         var registry = mock(VoiceConnectionRegistry.class);
         var cleanup = new VoiceAccountDeletionCleanup(jdbc, manager, registry);
 
-        // 실행
+        // 삭제 전에 모든 세션·사용량 테이블의 소유권 컬럼을 검사한다.
         cleanup.requireReady();
         assertThat(cleanup.clean(operation())).isTrue();
 
-        // 검증
+        // 닫은 WebSocket 세션과 남은 DB 행을 함께 확인해 네트워크·저장소 양쪽 소유 범위를 검증한다.
         verify(registry).forceCloseSession("mine");
         verifyNoMoreInteractions(registry);
         assertThat(jdbc.queryForList("SELECT id FROM voice_session", String.class)).containsExactly("other");

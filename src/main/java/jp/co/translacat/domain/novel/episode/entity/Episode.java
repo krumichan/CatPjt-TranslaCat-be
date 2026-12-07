@@ -36,6 +36,10 @@ public class Episode extends BaseAuditable {
 
     @Column(length = 2000) private String titleKo;
 
+    /**
+     * 소속 작품과 외부 회차 식별자를 기준으로 제목 세 종류를 갖는 새 회차를 생성한다.
+     * @throws IllegalArgumentException 플랫폼 회차 식별자가 없거나 비어 있을 때
+     */
     public static Episode create(Novel novel, String identifier, String title, String titleJa, String titleKo) {
         if (Objects.isNull(identifier) || identifier.isBlank()) {
             throw new IllegalArgumentException("Identifier는 필수입니다.");
@@ -50,10 +54,16 @@ public class Episode extends BaseAuditable {
                 .build();
     }
 
+    /**
+     * 기존 소속 작품과 제목을 입력과 비교해 값에 차이가 있을 때만 기존 엔티티를 갱신한다.
+     * @return 엔티티에 변경을 반영했는지 여부
+     */
     public boolean updateIfChanged(Novel novel, String title, String titleJa, String titleKo) {
-        // 하나라도 변경되었는지 체크
-        boolean changed = !Objects.equals(this.novel, novel) || !Objects.equals(this.title, title)
-                || !Objects.equals(this.titleJa, titleJa) || !Objects.equals(this.titleKo, titleKo);
+        // 연관 작품과 모든 제목을 먼저 비교한다. 같은 수집 결과가 다시 들어오면 기존 상태를 유지한다.
+        boolean changed = !Objects.equals(this.novel, novel)
+                || !Objects.equals(this.title, title)
+                || !Objects.equals(this.titleJa, titleJa)
+                || !Objects.equals(this.titleKo, titleKo);
 
         if (changed) {
             this.update(novel, title, titleJa, titleKo);
@@ -62,8 +72,12 @@ public class Episode extends BaseAuditable {
         return changed;
     }
 
+    /**
+     * 회차 식별자를 유지하고 소속 작품과 원문·일본어 표시·한국어 제목을 입력값으로 바꾼다.
+     */
     public void update(Novel novel, String title, String titleJa, String titleKo) {
         this.novel = novel;
+
         this.title = title;
         this.titleJa = titleJa;
         this.titleKo = titleKo;

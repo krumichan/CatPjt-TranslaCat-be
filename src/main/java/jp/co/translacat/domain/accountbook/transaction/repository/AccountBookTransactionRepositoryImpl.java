@@ -125,6 +125,7 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
                     Integer year = tuple.get(transactionYear);
                     Integer month = tuple.get(transactionMonth);
 
+                    // 연·월이 모두 있는 행만 현재 월과 비교하고 월 응답의 형식으로 변환한다.
                     if (year == null || month == null) {
                         return null;
                     }

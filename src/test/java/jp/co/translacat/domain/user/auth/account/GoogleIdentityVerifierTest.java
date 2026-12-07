@@ -41,6 +41,7 @@ class GoogleIdentityVerifierTest {
         assertRejected("signed-token");
     }
 
+    // 검증된 토큰에서 계정 연결용 subject, 이메일, nonce가 각각 원래 값으로 전달되는지 검증한다.
     @Test
     void verifiedSubjectAndNonceArePreservedForAccountBinding() throws Exception {
         // 준비
@@ -55,12 +56,13 @@ class GoogleIdentityVerifierTest {
         assertThat(identity.nonce()).isEqualTo("nonce");
     }
 
+    // 라이브러리의 네트워크 오류가 공개 인증 코드로 바뀌며 원본 토큰·상위 메시지·예외를 노출하지 않는지 검증한다.
     @Test
     void networkFailureDoesNotExposeTokenOrUpstreamDetails() throws Exception {
         // 준비
         when(library.verify("private-token")).thenThrow(new IOException("sensitive upstream detail"));
 
-        // 실행 및 검증
+        // 공개 예외의 코드가 유지되고 원본 예외의 원인 체인까지 끊겼는지 확인한다.
         assertThatThrownBy(() -> verifier.verify("private-token"))
                 .isInstanceOfSatisfying(AuthException.class, failure -> {
                     assertThat(failure.getErrorCode()).isEqualTo("GOOGLE_AUTH_INVALID");
@@ -69,6 +71,7 @@ class GoogleIdentityVerifierTest {
                 });
     }
 
+    // 누락·공백·크기 초과 값을 입력 경계에서 거부해 모의 Google 검증에 전달하지 않는지 검증한다.
     @Test
     void missingAndOversizedTokensNeverReachGoogleLibrary() {
         // 실행 및 검증
@@ -78,6 +81,7 @@ class GoogleIdentityVerifierTest {
         verifyNoInteractions(library);
     }
 
+    // 메일 검증 여부와 nonce만 바꿀 수 있는 토큰 payload를 검증 라이브러리의 고정 응답으로 등록한다.
     private void stubVerified(boolean emailVerified, String nonce) throws Exception {
         var token = mock(GoogleIdToken.class);
         var payload = new GoogleIdToken.Payload();
@@ -86,6 +90,8 @@ class GoogleIdentityVerifierTest {
         payload.setEmailVerified(emailVerified);
         payload.set("name", "Synthetic user");
         payload.set("nonce", nonce);
+
+        // payload를 모두 채운 뒤에는 라이브러리가 토큰 검증을 마친 결과처럼 돌려준다.
         when(token.getPayload()).thenReturn(payload);
         when(library.verify("signed-token")).thenReturn(token);
     }

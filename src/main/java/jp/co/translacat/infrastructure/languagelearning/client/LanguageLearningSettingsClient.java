@@ -121,13 +121,14 @@ public class LanguageLearningSettingsClient {
         }
     }
 
+    // 영역별 필수 응답 검증을 유지하면서 이전 LL의 선택 필드만 보완한다.
     private <T> T readResponse(byte[] bytes, Class<T> type) throws IOException {
         if (type != UserSettingResponseDto.class) {
             return objectMapper.readValue(bytes, type);
         }
 
-        // LL 순차 배포 중 새 설명 언어 필드만 없으면 원문언어 기본값으로 보완한다.
-        // 기존 필수 설정 필드는 동일한 엄격 역직렬화로 검사한다.
+        // LL 순차 배포 중 설명 언어는 원문언어를 기본값으로 사용하고
+        // 리스닝 음성이 없는 응답은 FE에서 아직 선택할 수 없는 상태로 전달한다.
         var body = objectMapper.readTree(bytes);
         if (body instanceof ObjectNode settings) {
             if (!settings.has("feedbackLanguage")) {
@@ -135,6 +136,9 @@ public class LanguageLearningSettingsClient {
             }
             if (!settings.has("pendingFeedbackLanguage")) {
                 settings.putNull("pendingFeedbackLanguage");
+            }
+            if (!settings.has("listeningVoiceId")) {
+                settings.putNull("listeningVoiceId");
             }
         }
         return objectMapper.treeToValue(body, type);

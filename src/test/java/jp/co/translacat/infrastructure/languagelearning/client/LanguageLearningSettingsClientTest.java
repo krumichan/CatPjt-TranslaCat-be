@@ -135,6 +135,28 @@ class LanguageLearningSettingsClientTest {
     }
 
     @Test
+    void patchForwardsTheListeningVoiceWithoutChangingOtherSettings() {
+        // 준비: 브라우저에서 리스닝 음성만 보냈을 때 서버 간에 같은 값이 이동한다.
+        var responseBody = userResponseJson().replace(
+                "\"originLanguage\":\"ko\",", "\"listeningVoiceId\":\"fish-audio-02\",\"originLanguage\":\"ko\",");
+        server.expect(requestTo("http://ll.test/internal/v1/language-learning/settings"))
+                .andExpect(method(HttpMethod.PATCH))
+                .andExpect(jsonPath("$.listeningVoiceId").value("fish-audio-02"))
+                .andExpect(jsonPath("$.speakingVoiceId").doesNotExist())
+                .andRespond(withSuccess(responseBody, MediaType.APPLICATION_JSON));
+        var request = new UserSettingUpdateRequestDto(
+                null, null, null, null, null, null, null, null, null, null, "fish-audio-02");
+
+        // 실행
+        var response = client.updateUserSettings(123L, request);
+
+        // 검증: 두 영역의 음성은 독립 값이다.
+        assertEquals("fish-audio-02", response.listeningVoiceId());
+        assertEquals("marin", response.speakingVoiceId());
+        server.verify();
+    }
+
+    @Test
     void legacyJsonRequestKeepsFeedbackLanguageUnspecified() throws Exception {
         // 준비: 기존 FE의 설명 언어 없는 요청 형태를 사용한다.
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
@@ -165,6 +187,7 @@ class LanguageLearningSettingsClientTest {
         // 검증: 새 필드의 누락으로 기존 설정 조회 전체가 실패하지 않는다.
         assertEquals("ko", response.feedbackLanguage());
         assertNull(response.pendingFeedbackLanguage());
+        assertNull(response.listeningVoiceId());
         server.verify();
     }
 

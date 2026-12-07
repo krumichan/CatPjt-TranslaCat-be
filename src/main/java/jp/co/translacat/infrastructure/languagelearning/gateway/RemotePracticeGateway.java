@@ -1,5 +1,6 @@
 package jp.co.translacat.infrastructure.languagelearning.gateway;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jp.co.translacat.domain.languagelearning.common.enums.PracticeDomain;
 import jp.co.translacat.domain.languagelearning.practice.dto.request.PracticeAnswerSubmitRequestDto;
 import jp.co.translacat.domain.languagelearning.practice.dto.response.*;
@@ -64,6 +65,12 @@ public class RemotePracticeGateway implements PracticeGateway {
     public PracticeAnswerResultResponseDto answer(
             Long userId, Long questionId, PracticeAnswerSubmitRequestDto request) {
         return client().answer(userId, questionId, request);
+    }
+
+    /** 독해 도움 요청은 검증된 LL 클라이언트에만 위임한다. */
+    @Override
+    public JsonNode readingStudy(Long userId, Long setId, Long questionId, ReadingStudyAction action) {
+        return client().readingStudy(userId, setId, questionId, action);
     }
 
     @Override

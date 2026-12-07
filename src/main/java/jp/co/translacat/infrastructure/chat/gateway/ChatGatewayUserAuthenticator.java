@@ -13,6 +13,11 @@ public final class ChatGatewayUserAuthenticator {
         this.users = users;
     }
 
+    /**
+     * 공개 사용자 자격을 기존 JWT 규칙과 현재 계정 상태로 검증한다.
+     * @param authorization 클라이언트의 Bearer Authorization 헤더
+     * @return 유효한 현재 계정 주체, 또는 자격이나 계정 상태가 맞지 않으면 null
+     */
     public UserPrincipal authenticate(String authorization) {
         if (authorization == null || !authorization.startsWith("Bearer ") || authorization.length() > 8200)
             return null;
@@ -23,11 +28,16 @@ public final class ChatGatewayUserAuthenticator {
             String email = jwt.extractUsername(token);
             if (email == null || email.isBlank())
                 return null;
+            // 이메일을 추출한 뒤 원본 계정을 조회한다. 토큰의 ID와 최신 계정 상태를 함께 확인해야 한다.
             var current = users.loadUserByUsername(email);
-            if (!(current instanceof UserPrincipal principal) || !jwt.validateToken(token, principal)
-                    || principal.getId() == null || principal.getId() <= 0
-                    || !principal.getId().equals(jwt.getId(token)) || !principal.isEnabled()
-                    || !principal.isAccountNonExpired() || !principal.isAccountNonLocked()
+            if (!(current instanceof UserPrincipal principal)
+                    || !jwt.validateToken(token, principal)
+                    || principal.getId() == null
+                    || principal.getId() <= 0
+                    || !principal.getId().equals(jwt.getId(token))
+                    || !principal.isEnabled()
+                    || !principal.isAccountNonExpired()
+                    || !principal.isAccountNonLocked()
                     || !principal.isCredentialsNonExpired())
                 return null;
             return principal;
@@ -37,6 +47,11 @@ public final class ChatGatewayUserAuthenticator {
         }
     }
 
+    /**
+     * 열려 있는 WebSocket의 원래 사용자 자격이 아직 유효한지 다시 확인한다.
+     * @param authorization 최초 인증에 사용한 Bearer 헤더
+     * @return 만료와 세션 폐기 검사를 통과한 접근 토큰인지 여부
+     */
     public boolean isSessionActive(String authorization) {
         if (authorization == null || !authorization.startsWith("Bearer ") || authorization.length() > 8200)
             return false;

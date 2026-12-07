@@ -68,6 +68,7 @@ public class VoiceSourceReadingService {
                 if (token == null || token.surface() == null || token.surface().isEmpty()) {
                     return empty;
                 }
+
                 reconstructed.append(token.surface());
                 ObjectNode jsonToken = result.addObject();
                 jsonToken.put("surface", token.surface());
@@ -103,14 +104,18 @@ public class VoiceSourceReadingService {
             if (!stored.isArray() || stored.isEmpty() || stored.size() > MAX_READING_TOKENS) {
                 return generatedJson;
             }
+
+            // 기존 JSON의 배열 크기를 먼저 검사한 뒤 모든 표면형을 이어 붙인다. 원문과 완전히 일치하는 배열만 재사용한다.
             StringBuilder reconstructed = new StringBuilder(sourceText.length());
             for (JsonNode token : stored) {
                 JsonNode surface = token.path("surface");
                 JsonNode reading = token.path("reading");
-                if (!surface.isTextual() || surface.asText().isEmpty()
+                if (!surface.isTextual()
+                        || surface.asText().isEmpty()
                         || (!reading.isMissingNode() && !reading.isNull() && !reading.isTextual())) {
                     return generatedJson;
                 }
+
                 reconstructed.append(surface.asText());
             }
             return sourceText.contentEquals(reconstructed) ? storedJson : generatedJson;

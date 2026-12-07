@@ -71,6 +71,14 @@ public class AccountAuthService {
         return new AccountResponse(user.getEmail(), user.hasPassword(), user.isGoogleLinked(), user.getBirthDate());
     }
 
+    /**
+     * 인증 사용자에 대해 Google 연결 또는 재인증 요청을 시작하고 새 일회성 토큰과 nonce를 반환한다.
+     * @param userId 요청을 보낸 인증 사용자 ID
+     * @param purpose 계정 연결 또는 Google 전용 계정 재인증 목적
+     * @param currentPassword Google을 연결할 때 확인할 현재 비밀번호
+     * @return 브라우저에 전달할 토큰·nonce와 유효 시간
+     * @throws AuthException 요청 목적 또는 계정의 로그인 수단이 맞지 않거나 비밀번호 검사가 실패한 경우
+     */
     public IntentResponse startGoogle(Long userId, GoogleAuthPurpose purpose, String currentPassword) {
         if (purpose == null) {
             throw new AuthException(
@@ -79,6 +87,8 @@ public class AccountAuthService {
         if (purpose == GoogleAuthPurpose.LINK) {
             attempts.acquire("GOOGLE_LINK", String.valueOf(userId));
         }
+
+        // 입력과 연결 검사 한도를 처리한 뒤 계정의 최신 상태를 잠금 안에서 확인한다.
         return transactions.execute(status -> {
             // 연결 대상은 현재 인증 사용자를 잠근 뒤 확인한다. 다른 사용자 ID로 대체하지 않는다.
             User user = lockedUser(userId);
@@ -102,6 +112,14 @@ public class AccountAuthService {
         });
     }
 
+    /**
+     * 일회성 요청의 소유자와 Google 결과를 확인해 계정을 연결하거나 비밀번호 추가용 재인증 증명을 발급한다.
+     * @param userId 요청을 보낸 인증 사용자 ID
+     * @param intentToken 연결 시작 응답의 일회성 토큰
+     * @param idToken Google에서 받은 ID 토큰 원문
+     * @return 연결 성공 여부 또는 재인증 증명과 남은 시간
+     * @throws AuthException 증명의 상태, nonce 또는 Google 계정이 맞지 않거나 이미 연결된 경우
+     */
     public Map<String, Object> completeGoogle(Long userId, String intentToken, String idToken) {
         // 만료되거나 다른 계정의 요청은 외부 Google 검증 전에 중단한다.
         String hash = AccountProofTokens.hash(intentToken);
@@ -109,6 +127,8 @@ public class AccountAuthService {
         GoogleAuthIntentSnapshot preliminary = intents.findStateByHash(hash).orElseThrow(this::invalidProof);
         validateProofOwner(
                 preliminary.userId(), preliminary.consumedAt(), preliminary.expiresAt(), userId, clock.instant());
+
+        // 상태 스냅샷이 유효한 요청만 외부 검증으로 보내고, 느린 호출은 행 잠금을 잡기 전에 마친다.
         var identity = google.verify(idToken);
 
         // 네트워크 호출 후 잠금 안에서 증명의 상태와 소유권을 다시 확인해 재사용을 막는다.
@@ -133,22 +153,26 @@ public class AccountAuthService {
                         throw new AuthException(HttpStatus.CONFLICT, "GOOGLE_EMAIL_MISMATCH",
                                 "현재 계정과 같은 이메일의 Google 계정을 선택해 주세요.");
                     }
+
                     var owner = users.findBySocialIdAndSocialType(identity.subject(), SocialType.GOOGLE);
                     if (owner.isPresent()) {
                         throw new AuthException(
                                 HttpStatus.CONFLICT, "GOOGLE_ALREADY_LINKED", "이미 연결된 Google 계정입니다.");
                     }
+
                     user.linkGoogle(identity.subject());
                     users.saveAndFlush(user);
                     intent.consume(now);
                     return Map.<String, Object>of("linked", true);
                 }
 
+                // 재인증은 기존 연결의 subject가 일치해야 하며 성공한 경우에만 새 증명을 저장한다.
                 requireGoogleOnly(user);
                 if (!Objects.equals(user.getSocialId(), identity.subject())) {
                     throw new AuthException(HttpStatus.UNAUTHORIZED, "GOOGLE_ACCOUNT_MISMATCH",
                             "기존에 연결한 Google 계정으로 인증해 주세요.");
                 }
+
                 String reauthToken = AccountProofTokens.issue();
                 grants.save(ReauthenticationGrant.create(reauthToken, userId, now.plusSeconds(PROOF_TTL_SECONDS)));
                 intent.consume(now);
@@ -159,12 +183,26 @@ public class AccountAuthService {
         }
     }
 
+    /**
+     * Google 전용 계정의 현재 이메일에 비밀번호 추가용 인증 코드를 발송한다.
+     * @param userId 요청을 보낸 인증 사용자 ID
+     * @return 발송된 코드 요청 ID와 유효·재전송 시간
+     * @throws AuthException 계정이 Google 전용이 아니거나 이메일 인증을 요청할 수 없는 경우
+     */
     public EmailChallengeResponse sendPasswordChallenge(Long userId) {
         User user = findUser(userId);
         requireGoogleOnly(user);
         return emailVerification.sendPasswordAddition(userId, user.getEmail());
     }
 
+    /**
+     * Google 재인증과 이메일 증명을 함께 확인하고 같은 트랜잭션에서 소비하며 기존 Google 연결을 유지한다.
+     * @param userId 비밀번호를 추가할 인증 사용자 ID
+     * @param password 검증 뒤 해시만 저장할 새 비밀번호
+     * @param verificationToken 비밀번호 추가용 이메일 증명
+     * @param reauthToken 해당 사용자의 Google 재인증 증명
+     * @throws AuthException 새 비밀번호나 증명이 유효하지 않거나 현재 계정에 추가할 수 없는 경우
+     */
     public void addPassword(Long userId, String password, String verificationToken, String reauthToken) {
         // 새 비밀번호 규칙은 기존 계정의 로그인 비밀번호 정책과 구분한다.
         AuthInputs.validatePassword(password);
@@ -176,10 +214,14 @@ public class AccountAuthService {
             requireGoogleOnly(user);
             ReauthenticationGrant grant = grants.findLockedByHash(grantHash).orElseThrow(this::invalidProof);
             Instant now = clock.instant();
-            if (!Objects.equals(grant.getUserId(), userId) || !"ADD_PASSWORD".equals(grant.getPurpose())
-                    || grant.getConsumedAt() != null || !now.isBefore(grant.getExpiresAt())) {
+            if (!Objects.equals(grant.getUserId(), userId)
+                    || !"ADD_PASSWORD".equals(grant.getPurpose())
+                    || grant.getConsumedAt() != null
+                    || !now.isBefore(grant.getExpiresAt())) {
                 throw invalidProof();
             }
+
+            // 사용자에게 묶인 재인증 증명을 확인한 뒤 현재 이메일의 증명을 소비한다.
             emailVerification.consume(verificationToken, AuthInputs.normalizeEmail(user.getEmail()),
                     EmailVerificationPurpose.ADD_PASSWORD, userId);
 
@@ -196,6 +238,7 @@ public class AccountAuthService {
                 () -> new AuthException(HttpStatus.UNAUTHORIZED, "ACCOUNT_NOT_FOUND", "다시 로그인해 주세요."));
     }
 
+    // 호출자의 트랜잭션에서 사용자 행을 잠그고 최신 상태로 갱신해 반환한다. 행을 찾지 못하면 공개 인증 실패를 던진다.
     private User lockedUser(Long userId) {
         User user = users.findLockedById(userId).orElseThrow(
                 () -> new AuthException(HttpStatus.UNAUTHORIZED, "ACCOUNT_NOT_FOUND", "다시 로그인해 주세요."));

@@ -50,6 +50,16 @@ public class NovelTocTranslationService {
         this.scheduler = scheduler;
     }
 
+    /**
+     * 현재 목차의 새 제목을 생성하고 기존 제목을 선택적으로 검토한다.
+     * @param key 플랫폼과 작품을 식별하는 키
+     * @param actor 현재 용어집을 조회할 사용자 ID
+     * @param work 연결할 작품의 원문과 확정된 작품 번역
+     * @param episodes 원래 순서의 회차 목록. 제목 표시값에 검토 결과가 반영될 수 있다.
+     * @param dirty 신규·변경으로 분류된 번역 단위
+     * @return 기존 회차에 저장할 사본. 검토 결과가 원본 저장값을 바꾸지 않도록 먼저 고정한다.
+     * @throws NovelProblem 제목 생성 결과가 계약을 충족하지 않았을 때
+     */
     public List<RawEpisodeContext> resolve(EpisodeKey key, long actor, NovelContext work,
             List<RawEpisodeContext> episodes, List<TranslationUnit> dirty) {
         // 용어집 버전/사용자 ID 대신 실제 내용과 작품의 확정 번역을 공통 identity에 포함한다.
@@ -60,6 +70,8 @@ public class NovelTocTranslationService {
         String policy = SentenceSegmenter.hash(String.join("|", POLICY, TitleReviewRequestFactory.POLICY,
                 TranslationPolicy.version("ko"), "selective-repair-v1", settings.options(ai).fingerprint()));
         String workKey = key.platform() + ":" + key.novel();
+
+        // 비교에 쓰인 동일한 제목 객체를 기준으로 신규 생성 대상과 기존 제목을 구분한다.
         Map<TranslationUnit, Boolean> dirtySet = new IdentityHashMap<>();
         dirty.forEach(unit -> dirtySet.put(unit, true));
         var targets =
@@ -84,19 +96,31 @@ public class NovelTocTranslationService {
                             .toList(),
                     references, glossary);
             var generated = cached(workKey, policy, "GENERATE", input, remainingMillis -> {
+                // 생성 요청의 참조 문맥을 준비하고 남은 공통 기한을 모델 호출에 전달한다.
                 var options = settings.options(ai);
                 var accepted =
                         references.stream()
                                 .map(reference
                                         -> Map.of("source", reference.source(), "translation", reference.translation()))
                                 .toList();
-                var result = ai.translateTitles(trace, UUID.randomUUID().toString(), segments, context, glossary,
-                                       accepted, remainingMillis, options.responseShape(), options.validationPolicy(),
-                                       options.annotationPolicy(), "ko")
+                var result = ai.translateTitles(
+                                       trace,
+                                       UUID.randomUUID().toString(),
+                                       segments,
+                                       context,
+                                       glossary,
+                                       accepted,
+                                       remainingMillis,
+                                       options.responseShape(),
+                                       options.validationPolicy(),
+                                       options.annotationPolicy(),
+                                       "ko")
                                      .items();
                 validateExact(targets.stream().map(RawEpisodeContext::getIdentifier).toList(), result);
                 return result;
             });
+
+            // 캐시를 사용한 결과도 모든 대상의 ID가 일치해야 제목에 쓸 수 있다.
             validateExact(targets.stream().map(RawEpisodeContext::getIdentifier).toList(), generated);
             targets.forEach(episode -> episode.getTitle().setKo(generated.get(episode.getIdentifier())));
         }
@@ -121,6 +145,7 @@ public class NovelTocTranslationService {
         Map<String, String> corrections;
         try {
             corrections = cached(workKey, policy, "REVIEW", reviewInput, remainingMillis -> {
+                // 기존 제목이 함께 있을 때만 모델에 검토를 요청한다. 이력과 저장 사본은 그대로 유지한다.
                 var result = hasLegacy ? ai.reviewTitles(trace, UUID.randomUUID().toString(), candidates, references,
                                                    glossary, remainingMillis, "ko")
                                                  .corrections()
@@ -137,6 +162,8 @@ public class NovelTocTranslationService {
                     reviewUnavailable.code());
             return storage;
         }
+
+        // 검토가 완료된 뒤 받은 교정만 조회 응답의 현재 제목에 반영한다.
         episodes.forEach(episode -> {
             String corrected = corrections.get(episode.getIdentifier());
             if (corrected != null)
@@ -145,6 +172,7 @@ public class NovelTocTranslationService {
         return storage;
     }
 
+    // 같은 작업 입력의 확정 결과를 재사용한다. 선점한 호출만 공용 기한으로 실행하고 결과나 오류 상태를 기록한다.
     private Map<String, String> cached(String work, String policy, String operation, Map<String, Object> input,
             LongFunction<Map<String, String>> action) {
         String encoded = store.encode(input);
@@ -171,6 +199,8 @@ public class NovelTocTranslationService {
                     Thread.currentThread().interrupt();
                 throw new NovelProblem("TOC_TRANSLATION_EXECUTION_FAILED", 502);
             }
+
+            // 결과가 확보된 후에만 저장을 확정한다. DB 일시 오류가 나면 동일 결과를 다시 제출한다.
             try {
                 store.complete(claim, result);
             } catch (org.springframework.dao.DataAccessException
@@ -185,6 +215,7 @@ public class NovelTocTranslationService {
         }
     }
 
+    // 단조 시계 기준으로 실행에 남은 밀리초를 구한다. 1ms도 남지 않았으면 작업 기한 초과로 종료한다.
     private long remainingMillis(long deadline) {
         long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
         if (remaining < 1)
@@ -192,6 +223,7 @@ public class NovelTocTranslationService {
         return remaining;
     }
 
+    // 제목, 참조, 정책과 용어집으로 동일 요청을 판정할 입력을 구성한다.
     private Map<String, Object> input(String work, String policy, Object titles,
             List<NovelPorts.TitleReference> references, Map<String, String> glossary) {
         var input = new LinkedHashMap<String, Object>();
@@ -200,10 +232,12 @@ public class NovelTocTranslationService {
         input.put("language", "ko");
         input.put("titles", titles);
         input.put("references", references);
+        // 용어집 순서를 고정해 같은 내용이 순회 순서 때문에 다른 캐시 입력이 되지 않게 한다.
         input.put("glossary", new TreeMap<>(glossary));
         return input;
     }
 
+    // 작품 제목과 소개에서 원문과 확정 한국어가 모두 있는 항목만 번역의 참조로 전달한다.
     private List<NovelPorts.TitleReference> references(NovelContext work) {
         var references = new ArrayList<NovelPorts.TitleReference>();
         for (TranslationUnit unit : List.of(work.getTitle(), work.getSynopsis())) {
@@ -211,6 +245,8 @@ public class NovelTocTranslationService {
                 references.add(new NovelPorts.TitleReference(text(unit), unit.getKo()));
             }
         }
+
+        // 확인을 마친 참조를 순서가 유지되는 읽기 전용 목록으로 반환한다.
         return List.copyOf(references);
     }
 
@@ -231,6 +267,7 @@ public class NovelTocTranslationService {
         }
     }
 
+    // 회차의 ID와 순서, 제목 필드를 복사해 응답용 제목 보정이 저장용 사본에 전파되지 않게 한다.
     private List<RawEpisodeContext> copy(List<RawEpisodeContext> episodes) {
         return episodes.stream()
                 .map(episode

@@ -68,11 +68,17 @@ public class AccountBookFixedCost {
                 accountBook, title, storeName, category, amount, paymentDay, startMonth, endMonth, memo);
     }
 
+    /**
+     * 고정비 제목·상점·분류·금액과 결제 일정 및 메모를 변경한다.
+     * 필수 이름이나 가계부 통화에 맞지 않는 금액은 기존 검증에서 실패한다.
+     */
     public void update(String title, String storeName, String category, BigDecimal amount, Integer paymentDay,
             LocalDate startMonth, LocalDate endMonth, String memo) {
         this.title = DomainStringUtil.normalizeRequired(title, "Title is required.");
         this.storeName = DomainStringUtil.normalizeNullable(storeName);
         this.category = DomainStringUtil.normalizeRequired(category, "Category is required.");
+
+        // 설명 필드를 정리한 뒤 통화 금액의 검증을 통과한 값으로만 결제 일정과 메모를 갱신한다.
         this.amount = MoneyAmount.positive(amount, accountBook.getCurrency());
         this.paymentDay = paymentDay;
         this.startMonth = startMonth;
@@ -80,6 +86,10 @@ public class AccountBookFixedCost {
         this.memo = DomainStringUtil.normalizeNullable(memo);
     }
 
+    /**
+     * 고정비를 삭제·비활성 상태로 표시하고 처리 시각을 기록한다.
+     * 이미 만들어진 거래의 삭제는 이 엔티티 메서드의 책임 범위에 포함되지 않는다.
+     */
     public void delete() {
         this.deleted = true;
         this.active = false;

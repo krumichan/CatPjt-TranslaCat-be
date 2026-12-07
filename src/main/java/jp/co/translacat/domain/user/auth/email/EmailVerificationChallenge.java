@@ -15,7 +15,9 @@ import java.time.Instant;
 public class EmailVerificationChallenge {
     enum Status { PENDING, SENT, VERIFIED, INVALIDATED, FAILED }
 
-    @Id @Column(length = 36) private String id;
+    @Id
+    @Column(length = 36)
+    private String id;
 
     @Column(nullable = false, length = 254) private String email;
 
@@ -41,6 +43,7 @@ public class EmailVerificationChallenge {
 
     @Column(name = "consumed_at") private Instant consumedAt;
 
+    // 저장용 코드 해시와 목적·만료를 가진 미발송 요청을 만든다. 발송 완료는 호출자가 저장 뒤 기록한다.
     static EmailVerificationChallenge pending(String id, String email, EmailVerificationPurpose purpose, Long userId,
             String codeHash, Instant now, Instant expiresAt) {
         EmailVerificationChallenge challenge = new EmailVerificationChallenge();
@@ -68,6 +71,7 @@ public class EmailVerificationChallenge {
         attempts++;
     }
 
+    // 잠금 아래 발송 코드가 검증된 엔티티에 새 증명 해시와 유효 시간을 연결한다.
     void verified(String hash, Instant expiresAt) {
         status = Status.VERIFIED;
         proofHash = hash;

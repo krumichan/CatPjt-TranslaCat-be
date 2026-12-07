@@ -13,6 +13,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class MobileAuthMigrationTest {
+    // 이미 세션이 있는 DB에 모바일 승인 테이블을 반복 생성해 기존 세션 보존과 새 JPA 매핑을 검증한다.
     @Test
     void handoff_schema_is_repeatable_and_preserves_preexisting_sessions() throws Exception {
         // 준비: 사용자·기존 세션을 만든 뒤 별도 handoff migration을 적용한다.
@@ -29,7 +30,7 @@ class MobileAuthMigrationTest {
                     """);
             var migration = new FileSystemResource("scripts/sql/20261019_mobile_auth_handoff.sql");
 
-            // 실행
+            // 먼저 만든 세션 행을 보존한 상태에서 승인 요청 테이블 생성 스크립트를 두 번 적용한다.
             ScriptUtils.executeSqlScript(connection, migration);
             ScriptUtils.executeSqlScript(connection, migration);
 

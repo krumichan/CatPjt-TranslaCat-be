@@ -16,6 +16,12 @@ public final class TranslationRequestFactory {
             TranslationOptions.AnnotationPolicy annotation) {
         return repair(items, context, glossary, acceptedReferences, shape, annotation, "ko");
     }
+
+    /**
+     * 기본 번역 요청에 재시도할 대상 바깥의 확정 번역을 일관성 참고로 보탠다.
+     * @return 기본 스키마와 요청 대상 ID를 유지한 부분 복구용 요청
+     * @throws jp.co.translacat.novel.domain.NovelProblem 확정 참고 항목의 개수나 총 길이가 허용 범위를 넘을 때
+     */
     public Prepared repair(List<SourceEpisode.Segment> items, List<String> context, Map<String, String> glossary,
             List<Map<String, String>> acceptedReferences, TranslationOptions.ResponseShape shape,
             TranslationOptions.AnnotationPolicy annotation, String targetLanguage) {
@@ -23,6 +29,7 @@ public final class TranslationRequestFactory {
         if (acceptedReferences.size() > 12
                 || acceptedReferences.stream().flatMap(m -> m.values().stream()).mapToInt(String::length).sum() > 8000)
             throw new jp.co.translacat.novel.domain.NovelProblem("REPAIR_REFERENCE_LIMIT", 422);
+        // 추가 참고값의 크기를 검사한 뒤 요청 자료에만 붙인다. 출력 대상은 여전히 복구할 원래 조각이다.
         var data = new LinkedHashMap<>(base.data());
         data.put("acceptedNeighborTranslations", acceptedReferences);
         // 기저 A 지침과 schema는 유지하고, 확정된 이웃 값은 재출력 대상이 아닌 일관성 참고로만 전달한다.
@@ -44,6 +51,11 @@ public final class TranslationRequestFactory {
             TranslationOptions.ResponseShape shape, TranslationOptions.AnnotationPolicy annotationPolicy) {
         return prepare(items, context, glossary, shape, annotationPolicy, "ko");
     }
+
+    /**
+     * 번역 요청의 대상 ID, 원문·문맥 자료, 모델 지침과 응답 스키마를 조합한다.
+     * @return 공급자가 처리할 요청과 결과 ID를 복원하는 데 필요한 매핑
+     */
     public Prepared prepare(List<SourceEpisode.Segment> items, List<String> context, Map<String, String> glossary,
             TranslationOptions.ResponseShape shape, TranslationOptions.AnnotationPolicy annotationPolicy,
             String targetLanguage) {
@@ -62,6 +74,8 @@ public final class TranslationRequestFactory {
             if (annotationChars > 32_000)
                 throw new jp.co.translacat.novel.domain.NovelProblem("SOURCE_RUBY_BUDGET_EXCEEDED", 422);
         }
+
+        // 대상 ID와 읽기 표기 한도를 확인한 뒤 원문을 자료로 옮기고 언어별 전송 계약을 적용한다.
         Map<String, Object> data = new LinkedHashMap<>();
         // 원문과 annotation은 실행 지시가 아닌 JSON 데이터이며 기존 문맥 목록은 유지한다.
         data.put("items", batch.wireSegments().stream().map(segment -> item(segment, annotationPolicy)).toList());
@@ -107,6 +121,8 @@ public final class TranslationRequestFactory {
         return new Prepared(batch, instructions, data, new TranslationPolicy().schema(batch.wireSegments()),
                 "novel_segments_v2", instructionVersion, TranslationPolicy.SCHEMA_VERSION);
     }
+
+    // 번역 한 항목의 ID와 평문을 구성한다. 요청된 읽기 정책에 맞는 유효한 원문 좌표만 모델에 전달한다.
     private Map<String, Object> item(SourceEpisode.Segment segment, TranslationOptions.AnnotationPolicy policy) {
         if (policy != TranslationOptions.AnnotationPolicy.SOURCE_RUBY_V1 || segment.rubyTokens().isEmpty()) {
             return Map.of("id", segment.id(), "text", segment.plainJa());

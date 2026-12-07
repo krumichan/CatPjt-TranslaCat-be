@@ -28,11 +28,14 @@ public class RemoteKeywordCatalogGateway implements KeywordCatalogGateway {
         this.users = users;
     }
 
+    // 키워드 카탈로그 연결과 사용자 존재를 확인한 클라이언트를 반환한다. 각각 503과 사용자 없음으로 처리한다.
     private LanguageLearningKeywordClient forUser(Long userId) {
         LanguageLearningKeywordClient client = clients.getIfAvailable();
         if (client == null)
             throw new LanguageLearningServiceException(HttpStatus.SERVICE_UNAVAILABLE, "LL_KEYWORDS_REMOTE_DISABLED",
                     "언어학습 키워드 연결이 활성화되지 않았습니다.");
+
+        // 원격 연결을 확인한 뒤 Core의 사용자 존재 여부를 확인한다. 이 검사를 통과해야 사용자별 요청을 전송할 수 있다.
         if (userId == null || userId <= 0 || !users.existsById(userId)) {
             throw new BusinessException("사용자를 찾을 수 없습니다.", LanguageLearningErrorCode.USER_NOT_FOUND);
         }

@@ -44,10 +44,17 @@ public class NovelAudioPreparationController {
 
     public record Episodes(List<String> ids, Integer nextPage) {}
 
-    /** 번역을 요청하지 않고 원문 목차와 다음 페이지를 조회한다. */
+    /**
+     * 관리자 음성 준비 도구에 작품의 회차 식별자와 다음 페이지를 반환한다.
+     * @param platform 원문을 제공하는 플랫폼
+     * @param novel 해당 플랫폼의 작품 식별자
+     * @param page 1부터 시작하는 목차 페이지 번호
+     * @return 검증한 원문 목차 결과. 단편은 단일 회차를 반환하며 새 번역이나 음성 합성을 시작하지 않는다.
+     */
     @GetMapping
     public ResponseDto<Episodes> episodes(@PathVariable String platform, @PathVariable String novel,
             @RequestParam(defaultValue = "1") int page) {
+        // 원문을 조회하기 전에 현재 계정의 관리자 권한을 확인한다.
         NovelReaderFacade.actor();
         return call(() -> {
             // 회차 없이 작품 ID만 받은 경우에도 기존 플랫폼별 검증을 적용한다.
@@ -57,8 +64,11 @@ public class NovelAudioPreparationController {
             if (page < 1 || page > 10_000) {
                 throw new NovelProblem("NOVEL_REQUEST_INVALID", 400);
             }
+            // 작품·페이지 검증을 마친 뒤 원문 전용 조회를 호출해 준비 도구의 목록 조회로 번역을 시작하지 않는다.
             var index = works.episodes(kakuyomu ? PlatformCode.KAKUYOMU : PlatformCode.SYOSETU,
                     validated.novel(), page, "en");
+
+            // 소설가가 되자의 단편은 정규 회차 대신 단편 식별자 한 개로 응답한다.
             if (index.isShortStory() && !kakuyomu) {
                 return new Episodes(List.of("short"), null);
             }

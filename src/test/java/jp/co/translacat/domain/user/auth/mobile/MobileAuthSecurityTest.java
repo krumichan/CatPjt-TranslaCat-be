@@ -52,6 +52,7 @@ class MobileAuthSecurityTest {
     @Autowired JWTService jwt;
     @MockitoBean MobileAuthService mobile;
 
+    // 익명 요청이 승인 서비스까지 도달하지 못하며 요청 목록과 같은 경로도 인증 없이 읽을 수 없는지 검증한다.
     @Test
     void anonymous_authorize_is_rejected_before_service_or_body_processing() throws Exception {
         // 실행·검증: 익명 생성·교환 matcher가 승인 경로를 열지 않는다.
@@ -63,6 +64,7 @@ class MobileAuthSecurityTest {
         verifyNoInteractions(mobile);
     }
 
+    // 공개 생성·교환은 DTO 응답 모양을 유지하면서 토큰 응답 캐시와 referrer 전달을 방지하는지 검증한다.
     @Test
     void anonymous_request_and_exchange_keep_existing_envelope_and_disable_caching() throws Exception {
         // 준비: 교환 API의 민감한 응답도 기존 body DTO 형식을 유지한다.
@@ -87,6 +89,8 @@ class MobileAuthSecurityTest {
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.body.requestId").value(ID))
                 .andExpect(jsonPath("$.body.expiresIn").value(300));
+
+        // 생성의 공개 계약을 먼저 확인하고 토큰이 돌아오는 교환에는 referrer 정책도 확인한다.
         mvc.perform(post("/api/v1/auth/mobile/exchange")
                             .contentType("application/json")
                             .content("""
@@ -100,6 +104,7 @@ class MobileAuthSecurityTest {
                 .andExpect(jsonPath("$.body.sessionId").doesNotExist());
     }
 
+    // 유효한 웹 승인 요청이 보안 principal의 계정을 사용하고 증명과 결과가 HTTP 로그에 남지 않는지 검증한다.
     @Test
     void authorize_uses_authenticated_user_and_never_logs_callback_code_or_request_proofs() throws Exception {
         // 준비: 실제 HTTP 로그 필터를 관찰하고 승인 주체를 보안 principal로만 전달한다.
@@ -139,11 +144,13 @@ class MobileAuthSecurityTest {
                                     MobileAuthApprovalVerifierTest.KEY, "translacat-dev://",
                                     "synthetic@example.invalid"));
         } finally {
+            // 응답 검증이 실패해도 다음 테스트에서 공유 HTTP 로거에 이 수집기가 남지 않게 한다.
             logger.detachAppender(captured);
             captured.stop();
         }
     }
 
+    // Bearer가 유효한 경우에도 웹 승인 증명이 누락되거나 다른 요청에 묶여 있으면 승인 서비스 호출 전에 거부하는지 검증한다.
     @Test
     void valid_access_without_bff_approval_or_with_a_signature_for_other_access_is_rejected_before_authorize()
             throws Exception {

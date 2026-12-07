@@ -96,6 +96,7 @@ public class VoiceTranslationRetryQueryService {
                         VoiceErrorCode.RETRY_LANGUAGE_UNAVAILABLE
                 );
             }
+
             sourceLanguage = detectedLanguage;
         } else {
             sourceLanguage = lockedLanguage;
@@ -115,11 +116,12 @@ public class VoiceTranslationRetryQueryService {
         );
     }
 
-    // 지원하는 기본 언어 코드만 남기고 비어 있거나 미지원이면 null을 반환한다.
+    // 지역이 붙은 값은 지원 기본 언어로 정규화한다. 누락·공백·지원 집합 밖인 값은 재시도 언어로 사용할 수 없어 null이다.
     private String normalizeLanguage(String language) {
         if (language == null || language.isBlank()) {
             return null;
         }
+
         String normalized = language.trim().toLowerCase(Locale.ROOT).split("-", 2)[0];
         return VoicePolicy.SUPPORTED_LANGUAGES.contains(normalized) ? normalized : null;
     }

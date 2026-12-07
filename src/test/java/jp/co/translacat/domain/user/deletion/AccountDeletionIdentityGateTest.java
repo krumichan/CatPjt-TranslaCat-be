@@ -20,6 +20,7 @@ class AccountDeletionIdentityGateTest {
     private TransactionTemplate tx;
     private AccountDeletionIdentityGate gate;
 
+    // 격리 H2에 실제 가입·삭제 잠금 계약과 삽입 여부를 관찰할 시험 테이블을 준비한다.
     @BeforeEach
     void prepare() {
         // 준비: 신규 가입과 탈퇴가 함께 쓰는 실제 SQL 잠금만 격리 DB에서 검증한다.
@@ -36,6 +37,7 @@ class AccountDeletionIdentityGateTest {
         jdbc.execute("create table registration_probe(email varchar(320) primary key)");
     }
 
+    // 대소문자가 다른 같은 이메일이 삭제의 PENDING 상태 동안 예약되며 완료 상태에서 가입 검사를 통과하는지 확인한다.
     @Test
     void pendingReservationBlocksSameEmailUntilEveryStepIsCompleteAndAuditIdentityIsRemoved() {
         // 준비
@@ -51,6 +53,7 @@ class AccountDeletionIdentityGateTest {
                 .isInstanceOf(IllegalStateException.class);
     }
 
+    // 삭제 접수가 보유한 registry 잠금을 기다리는 가입이 커밋된 이메일 예약을 보고 사용자 삽입을 중단하는지 확인한다.
     @Test
     void registrationWaitingForDeletionCommitCannotSlipBetweenReservationCheckAndInsert() throws Exception {
         // 준비: 탈퇴의 registry 잠금과 신규 가입의 계정 insert 사이를 latch로 고정한다.
@@ -70,9 +73,12 @@ class AccountDeletionIdentityGateTest {
                     throw new IllegalStateException(error);
                 }
             }));
+
+            // 삭제 트랜잭션이 잠금과 예약 삽입을 마친 뒤 가입 작업을 시작해 잠금 대기를 재현한다.
             assertThat(held.await(3, TimeUnit.SECONDS)).isTrue();
             var registering = executor.submit(() -> {
                 signupStarted.countDown();
+                // 검사와 시험 계정 삽입을 같은 트랜잭션에 넣어 잠금을 잃는 틈이 없는지 확인한다.
                 return tx.execute(status -> {
                     gate.requireNewAccountAllowed("old@example.com");
                     jdbc.update("insert into registration_probe values('old@example.com')");

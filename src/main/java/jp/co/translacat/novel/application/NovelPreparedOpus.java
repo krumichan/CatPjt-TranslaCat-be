@@ -99,7 +99,7 @@ final class NovelPreparedOpus {
                 && ((frameControl & 64) == 0 || Byte.toUnsignedInt(data[offset + 2]) <= PACKET_BYTES - 3);
     }
 
-    // RFC 6716의 Opus 단일 프레임 재생 길이를 48kHz 샘플 수로 계산한다.
+    // Opus 구성값의 모드별 프레임 길이를 48kHz 샘플 수로 반환한다.
     private static int samplesPerFrame(int configuration) {
         if (configuration < 12) {
             return switch (configuration & 3) {
@@ -109,19 +109,23 @@ final class NovelPreparedOpus {
                 default -> 2880;
             };
         }
+
+        // 모드 경계가 다르면 구성값의 하위 비트가 뜻하는 시간이 달라진다.
         if (configuration < 16) {
             return (configuration & 1) == 0 ? 480 : 960;
         }
         return 120 << (configuration & 3);
     }
 
-    // Ogg 페이지 체크섬은 헤더의 체크섬 필드를 0으로 간주한다.
+    // Ogg 페이지 범위의 CRC를 계산한다. 기존 체크섬 바이트는 계산할 때 0으로 처리한다.
     private static int checksum(byte[] data, int offset, int end) {
         int crc = 0;
         for (int index = offset; index < end; index++) {
             int position = index - offset;
             int value = position >= 22 && position < 26 ? 0 : Byte.toUnsignedInt(data[index]);
             crc ^= value << 24;
+
+            // 페이지 순서대로 한 바이트를 먼저 결합한 뒤 다항식의 비트 갱신을 수행한다.
             for (int bit = 0; bit < 8; bit++) {
                 crc = (crc << 1) ^ (crc < 0 ? 0x04c11db7 : 0);
             }

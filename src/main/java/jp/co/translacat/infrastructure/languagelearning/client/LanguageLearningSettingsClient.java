@@ -98,13 +98,16 @@ public class LanguageLearningSettingsClient {
                 type);
     }
 
+    // 설정 요청을 한 번 실행해 검증된 DTO를 반환한다. HTTP 오류와 연결·변환 오류를 구분해 전달한다.
     private <T> T read(ClientCall call, Class<T> type) {
         try {
+            // 받은 바이트가 비었거나 크기 한도를 넘었는지 파싱 전에 확인한다.
             byte[] bytes = call.execute();
             if (bytes == null || bytes.length == 0)
                 throw failure("LL_EMPTY_RESPONSE", "Language Learning 서비스가 빈 응답을 반환했습니다.");
             if (bytes.length > 1_048_576)
                 throw failure("LL_SETTINGS_CONTRACT_ERROR", "Language Learning 설정 응답이 너무 큽니다.");
+            // 선택 필드의 버전 차이를 처리하고 필수 상태를 검사한 뒤에만 설정을 반환한다.
             T value = readResponse(bytes, type);
             if (value == null)
                 throw failure("LL_EMPTY_RESPONSE", "Language Learning 서비스가 빈 응답을 반환했습니다.");
@@ -140,10 +143,13 @@ public class LanguageLearningSettingsClient {
         return objectMapper.treeToValue(body, type);
     }
 
+    // 사용자 설정과 듣기 정책에서 소비자가 의존하는 필드의 존재와 설정 상태를 검사한다. 위반 시 계약 오류를 던진다.
     private static void validateResponse(Object value) {
         if (value instanceof UserSettingResponseDto dto) {
-            if (dto.timezone() == null || dto.timezone().isBlank() || dto.speakingVoiceId() == null
-                    || dto.speakingPlaybackSpeed() == null || dto.defaultListeningTaskTypes() == null
+            // 현재 시간대·음성·재생 속도와 기본 듣기 유형을 확인한 뒤 언어쌍과 설정 완료 표시가 일치하는지 검사한다.
+            if (dto.timezone() == null || dto.timezone().isBlank()
+                    || dto.speakingVoiceId() == null || dto.speakingPlaybackSpeed() == null
+                    || dto.defaultListeningTaskTypes() == null
                     || dto.configured() != (dto.originLanguage() != null && dto.learningLanguage() != null)) {
                 throw failure("LL_SETTINGS_CONTRACT_ERROR", "사용자 설정 응답이 유효하지 않습니다.");
             }
@@ -153,8 +159,11 @@ public class LanguageLearningSettingsClient {
         }
     }
 
+    // HTTP 실패의 상태와 사용 가능한 오류 코드를 LL 예외로 옮긴다. 형식이 맞지 않는 부분은 기본 문구를 사용한다.
     private LanguageLearningServiceException responseException(RestClientResponseException e) {
         InternalApiErrorDto error = readError(e.getResponseBodyAsByteArray());
+
+        // 오류 본문을 먼저 해석한 뒤 코드와 문구를 따로 결정해 둘 중 유효한 값은 보존한다.
         String code = error == null || error.code() == null ? "LL_SERVICE_ERROR" : error.code();
         String message = error == null || error.message() == null ? "Language Learning 서비스 요청에 실패했습니다."
                                                                   : error.message();

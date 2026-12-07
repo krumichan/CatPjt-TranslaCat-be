@@ -18,12 +18,15 @@ import java.util.concurrent.Executors;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SpeakingClientConfigurationTest {
+    // 실제 지연 응답에서 공용 클라이언트가 먼저 시간 초과되고 말하기 전용 클라이언트는 결과를 받는지 확인한다.
     @Test
     void speakingWaitsForTurnCompletionBeyondTheGeneralReadTimeout() throws Exception {
         // 준비: 일반 조회 기한을 넘어서 저장된 발화를 반환하는 로컬 LL을 재현한다.
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try (var executor = Executors.newCachedThreadPool()) {
             server.setExecutor(executor);
+
+            // 발화 처리처럼 본문을 읽은 뒤 공용 응답 기한보다 오래 기다렸다가 READY를 전송한다.
             server.createContext("/internal/v1/language-learning/speaking/sessions/-1/turns", exchange -> {
                 exchange.getRequestBody().readAllBytes();
                 try {
@@ -39,6 +42,8 @@ class SpeakingClientConfigurationTest {
                     output.write(body);
                 }
             });
+
+            // 임의 포트에서 대역을 시작한 다음 두 클라이언트에 같은 주소와 서로 다른 읽기 기한을 설정한다.
             server.start();
             var properties = properties("http://127.0.0.1:" + server.getAddress().getPort());
             properties.getRemote().setReadTimeoutMs(50);
@@ -66,6 +71,7 @@ class SpeakingClientConfigurationTest {
         }
     }
 
+    // 공용·말하기 읽기 기한이 독립적이며 전용 기한의 범위 밖 설정은 초기화에서 거부되는지 확인한다.
     @Test
     void speakingTimeoutHasItsOwnBoundedConfiguration() {
         // 준비
@@ -85,6 +91,7 @@ class SpeakingClientConfigurationTest {
         }
     }
 
+    // 지정된 URL과 테스트에만 쓰는 합성 서명 키로 말하기 설정을 만든다.
     private LanguageLearningClientProperties properties(String url) {
         var properties = new LanguageLearningClientProperties();
         properties.setUrl(url);

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class NovelReaderControllerTest {
+    // HTTP에서 명시한 영어 목표를 유지하고, 목표 언어를 생략한 이전 번역 요청은 한국어로 전달해야 한다.
     @Test
     void englishReaderAndCommandsKeepAnExplicitTargetWhileOldBodiesDefaultToKorean() throws Exception {
         // 준비: 영어와 기존 한국어 호출이 서로 다른 계약으로 전달되는지 HTTP에서 확인한다.
@@ -34,11 +35,12 @@ class NovelReaderControllerTest {
                             .content("{\"revision\":\"r1\",\"idempotencyKey\":\"legacy\"}"))
                 .andExpect(status().isOk());
 
-        // 검증
+        // 동일한 경로의 두 요청이 서로 다른 대상 언어로 facade에 전달됐는지 비교한다.
         verify(facade).start(address, new NovelReaderCommandService.TranslationStart("r1", "english", false, "en"));
         verify(facade).start(address, new NovelReaderCommandService.TranslationStart("r1", "legacy", false, "ko"));
     }
 
+    // 영어 번역 문맥과 다른 낭독 언어 또는 지원하지 않는 목표 언어는 400으로 마무리해야 한다.
     @Test
     void englishAudioCannotSelectKoreanTextAndInvalidTargetsNeverReachFacade() throws Exception {
         // 준비
@@ -59,9 +61,10 @@ class NovelReaderControllerTest {
                             .content("{\"revision\":\"r1\",\"idempotencyKey\":\"bad\",\"targetLanguage\":\"ja\"}"))
                 .andExpect(status().isBadRequest());
 
-        // 검증
+        // 두 HTTP 오류가 실제 낭독과 번역 작업 호출 전에 처리됐는지 확인한다.
         verifyNoInteractions(facade);
     }
+    // 번역 취소 응답은 공통 응답 구조와 캐시 금지 헤더를 제공하고 올바른 회차 작업 ID를 전달해야 한다.
     @Test
     void cancellationUsesTheSamePublicEnvelopeAndNoStorePolicy() throws Exception {
         // 준비: 취소는 번역 결과를 삭제하지 않는 별도 명령이다.
@@ -75,9 +78,12 @@ class NovelReaderControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.resultCode").value(200));
+
+        // HTTP 응답을 확인한 뒤 주소와 작업 ID가 취소 호출에 보존됐는지 비교한다.
         verify(facade).cancel(new NovelReaderAddress("syosyetu", "n123aa", "1"), "job_1");
     }
 
+    // 회차 읽기의 공개 응답이 기존 상태·본문 구조와 캐시 금지 헤더를 보존하는지 확인한다.
     @Test
     void preservesPublicEnvelopeAndDisablesSharedCaching() throws Exception {
         // 준비
@@ -88,7 +94,7 @@ class NovelReaderControllerTest {
                           .setControllerAdvice(new NovelReaderExceptionAdvice())
                           .build();
 
-        // 실행 및 검증
+        // 합성 회차가 현재 HTTP 표현으로 감싸지고 revision이 본문 아래에 남는지 확인한다.
         mvc.perform(get("/api/v1/syosyetu/n123aa/episodes/1/reader"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
@@ -96,6 +102,7 @@ class NovelReaderControllerTest {
                 .andExpect(jsonPath("$.body.revision").value("r1"));
     }
 
+    // 지원하지 않는 음성 언어는 공개 입력 오류로 보여 주고 낭독 호출을 실행하지 않아야 한다.
     @Test
     void malformedPaidCommandDoesNotCallFacade() throws Exception {
         // 준비
@@ -104,7 +111,7 @@ class NovelReaderControllerTest {
                           .setControllerAdvice(new NovelReaderExceptionAdvice())
                           .build();
 
-        // 실행 및 검증
+        // 지원 범위 밖의 음성 언어를 보내고 공개 오류와 낭독 서비스 미호출을 확인한다.
         mvc.perform(post("/api/v1/syosyetu/n123aa/episodes/1/audio")
                             .contentType("application/json")
                             .content("{\"revision\":\"r1\",\"segmentId\":\"s1\",\"language\":\"gemini\"}"))
@@ -113,6 +120,7 @@ class NovelReaderControllerTest {
         verifyNoInteractions(facade);
     }
 
+    // 원문 서비스의 일시 오류를 성공 응답으로 바꾸지 않고 기존 503 및 공개 오류 코드로 표현한다.
     @Test
     void backendFailureRemainsExplicitWithoutLegacyGenerationFallback() throws Exception {
         // 준비
@@ -122,7 +130,7 @@ class NovelReaderControllerTest {
                           .setControllerAdvice(new NovelReaderExceptionAdvice())
                           .build();
 
-        // 실행 및 검증
+        // 외부 원문 오류를 설정한 뒤 실제 읽기 경로의 HTTP 상태와 공개 코드가 일치하는지 확인한다.
         mvc.perform(get("/api/v1/syosyetu/n123aa/episodes/1/reader"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.resultCode").value(503))

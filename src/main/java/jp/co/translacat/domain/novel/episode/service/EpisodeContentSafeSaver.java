@@ -23,16 +23,27 @@ public class EpisodeContentSafeSaver {
 
     private final FuriganaProcessor processor;
 
+    /**
+     * 번역을 요청할 때의 회차 스냅샷과 현재 DB가 일치할 때, 해당 회차의 본문 전체를 새 트랜잭션에서 교체한다.
+     * Spring을 통해 비동기로 호출하므로 반환 시점은 저장 완료 시점이 아니다.
+     * @param episode 교체 대상 회차
+     * @param contents 회차 식별자와 본문 순번이 유효한 교체용 레코드
+     * @param expectedSnapshot 번역을 시작하기 전 본문의 지문
+     * @throws IllegalStateException 입력이 불완전하거나 회차 또는 저장 기준이 달라졌을 때 작업에서 발생한다.
+     */
     @Async
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void saveEpisodeContents(Episode episode, List<EpisodeContent> contents, String expectedSnapshot) {
         // 실패/빈 번역과 잘못된 회차·순번을 기존 데이터 삭제 전에 차단한다.
-        if (contents.isEmpty() || expectedSnapshot == null || expectedSnapshot.isBlank()
-                || contents.stream().anyMatch(content
-                        -> content == null || content.getEpisode() == null
-                                || !episode.getId().equals(content.getEpisode().getId()) || content.getContent() == null
-                                || (!content.getContent().isBlank()
-                                        && (content.getContentKo() == null || content.getContentKo().isBlank())))
+        if (contents.isEmpty()
+                || expectedSnapshot == null
+                || expectedSnapshot.isBlank()
+                || contents.stream().anyMatch(content -> content == null
+                        || content.getEpisode() == null
+                        || !episode.getId().equals(content.getEpisode().getId())
+                        || content.getContent() == null
+                        || (!content.getContent().isBlank()
+                                && (content.getContentKo() == null || content.getContentKo().isBlank())))
                 || contents.stream().map(EpisodeContent::getSequence).distinct().count() != contents.size()) {
             throw new IllegalStateException("Novel content replacement is incomplete or invalid.");
         }
@@ -46,31 +57,31 @@ public class EpisodeContentSafeSaver {
                     "Novel content changed while translation was running; existing data preserved.");
         }
 
-        // 1. 에피소드에 연결된 모든 내용 제거.
+        // 저장 기준이 일치하면 이전 행을 제거하고 DELETE를 먼저 반영해 같은 순번을 안전하게 다시 쓴다.
         this.episodeContentRepository.deleteAllByEpisodeId(episode.getId());
-
-        // 2. DELETE 쿼리를 DB에 즉시 전송.
-        // -> 3.의 삽입 실행이 먼저 되는 현상 방지를 위함.
         this.episodeContentRepository.flush();
-
-        // 3. 내용 전체를 다시 저장.
         this.episodeContentRepository.batchInsertAll(contents);
     }
 
+    /**
+     * 새 사전 표면형과 발음으로 기존 회차의 일본어 루비를 다시 붙인다.
+     * 후보가 없거나 치환 결과가 같으면 저장을 생략한다. 실제 갱신은 비동기 트랜잭션에서 완료된다.
+     * @param surface 기존 원문에서 찾을 표면형
+     * @param reading 생성할 루비의 발음
+     */
     @Async
     @Transactional
     public void updateAllEpisodeContentsWithNewQuery(String surface, String reading) {
-        // 대상이 포함된 contents 전부 호출.
+        // 표면형이 있는 원문만 읽어 검사한다. 후보가 없으면 루비 생성과 저장을 건너뛴다.
         List<EpisodeContent> contents = this.episodeContentRepository.findAllByContentContains(surface);
         if (contents.isEmpty()) {
             return;
         }
 
-        // 1. 프로세서를 사용하여 "동기화된" 대체 문자열 생성
-        // 결과 예: <ruby>突き<rt>つき</rt></ruby>刺<rt>さ</rt></ruby>さる
+        // 모든 후보에 같은 루비를 쓰도록 표면형과 새 발음으로 대체 문자열을 한 번만 만든다.
         String synchronizedReplacement = this.processor.resolveDetailedRuby(surface, reading);
 
-        // 2. 정규식 패턴 생성
+        // 기존 루비나 공백으로 글자 사이가 끊긴 경우까지 치환하도록 검색 패턴을 준비한다.
         StringBuilder patternString = new StringBuilder();
         for (int i = 0; i < surface.length(); i++) {
             patternString.append(Pattern.quote(String.valueOf(surface.charAt(i))));
@@ -81,14 +92,13 @@ public class EpisodeContentSafeSaver {
 
         String finalRegex = "(?:<ruby>)?" + patternString + "(?:<rt>.*?</rt></ruby>)?";
 
-        // 3. 실행 및 업데이트
+        // 일본어 표시 본문에 적용한 다음 값이 달라진 행만 모은다.
         List<EpisodeContent> updatedContents = new ArrayList<>();
         for (EpisodeContent content : contents) {
             String contentJa = content.getContentJa();
             if (contentJa == null || contentJa.isBlank())
                 continue;
 
-            // 생성한 상세 루비 태그(synchronizedReplacement)로 치환
             String corrected = contentJa.replaceAll(finalRegex, synchronizedReplacement);
 
             if (!corrected.equals(contentJa)) {

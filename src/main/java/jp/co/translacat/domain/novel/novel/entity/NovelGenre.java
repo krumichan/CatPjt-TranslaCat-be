@@ -18,6 +18,9 @@ public class NovelGenre extends BaseAuditable {
 
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "genre_id", nullable = false) private Genre genre;
 
+    /**
+     * 작품과 장르를 연결하는 새 관계 엔티티를 만든다. 호출자가 작품의 관계 목록에 추가한다.
+     */
     public static NovelGenre create(Novel novel, Genre genre) {
         NovelGenre novelGenre = new NovelGenre();
         novelGenre.novel = novel;

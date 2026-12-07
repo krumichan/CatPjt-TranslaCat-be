@@ -35,6 +35,14 @@ public class MobileAuthApprovalVerifier {
         this.clock = clock;
     }
 
+    /**
+     * 웹에서 승인한 모바일 로그인 요청인지 확인한다. 사용자의 Bearer 인증과 승인의 일회성 소비는 호출 경계가 맡는다.
+     * @param requestId 승인할 모바일 요청 ID
+     * @param authorization 승인을 요청한 Bearer 헤더 원문
+     * @param timestamp 승인 시각 헤더(Unix 초)
+     * @param signature 웹에서 발행한 승인 서명
+     * @throws AuthException 승인 기능이 미설정됐거나 서명 또는 입력이 유효하지 않은 경우
+     */
     public void verify(String requestId, String authorization, String timestamp, String signature) {
         // 전용 키가 없으면 모바일 승인만 닫는다. access 탈취만으로 refresh 세션을 만들 수 없어야 한다.
         if (key == null) {
@@ -43,13 +51,20 @@ public class MobileAuthApprovalVerifier {
         }
         if (requestId == null
                 || !requestId.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-                || authorization == null || !authorization.startsWith("Bearer ") || timestamp == null
-                || !timestamp.matches("[0-9]{1,12}") || signature == null || !signature.matches("[0-9a-f]{64}")) {
+                || authorization == null
+                || !authorization.startsWith("Bearer ")
+                || timestamp == null
+                || !timestamp.matches("[0-9]{1,12}")
+                || signature == null
+                || !signature.matches("[0-9a-f]{64}")) {
             throw invalid();
         }
+
+        // Bearer 형식과 승인 시각을 먼저 검사한 뒤 요청에 묶인 서명을 계산한다.
         String token = authorization.substring(7);
         if (token.isEmpty() || token.length() > 16384 || !token.matches("[A-Za-z0-9._-]+"))
             throw invalid();
+
         long issuedAt = Long.parseLong(timestamp);
         long now = clock.instant().getEpochSecond();
         if (!Long.toString(issuedAt).equals(timestamp) || issuedAt < now - MAX_SKEW_SECONDS

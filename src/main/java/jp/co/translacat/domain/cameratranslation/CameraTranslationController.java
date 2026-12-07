@@ -70,9 +70,12 @@ public class CameraTranslationController {
     public ResponseEntity<ResponseDto<Accepted>> createOcrJob(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader("Idempotency-Key") UUID key, @RequestPart("image") MultipartFile image,
             @RequestParam("imageId") UUID imageId, @RequestParam("sourceLanguage") String language) {
+        // 언어와 파일 형식을 확인한 뒤에만 멱등 키로 쓰기를 요청한다.
         CameraTranslationInput.validateOcrLanguage(language);
         Accepted accepted = jobs.enqueue(
                 principal.getId(), key, imageId, language, CameraTranslationInput.validateCrop(image));
+
+        // 확정된 작업 ID로 조회 위치를 지정하고 사용자 상태를 HTTP 캐시에 남기지 않는다.
         return ResponseEntity.status(ACCEPTED)
                 .cacheControl(CacheControl.noStore())
                 .location(URI.create("/api/v1/image-translation/ocr-jobs/" + accepted.jobId()))

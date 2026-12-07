@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LanguageLearningCommonOwnershipTest {
+    // 품질·성장 신호의 기존 업무 경로가 제거된 뒤에도 공개 이중언어 평가 DTO가 남아 있는지 확인한다.
     @Test
     void unusedQualityAndSignalBusinessOwnersAreRetiredWithoutRemovingWireDtos() throws Exception {
         // 준비: 실제 호출이 LL로 옮겨진 업무 소유자만 검사하고 외부 계약 DTO는 유지한다.
@@ -40,6 +41,8 @@ class LanguageLearningCommonOwnershipTest {
                 assertFalse(retired.matcher(Files.readString(path)).find(), path.toString());
             }
         }
+
+        // Core의 저장·평가 참조를 확인한 후 직렬화에 필요한 외부 DTO가 남아 있는지 검사한다.
         assertTrue(Files.exists(source.resolve("domain/languagelearning/ai/dto/model/BilingualMessageDto.java")));
         assertTrue(Files.exists(source.resolve("domain/languagelearning/ai/dto/model/WritingCorrectionDto.java")));
     }

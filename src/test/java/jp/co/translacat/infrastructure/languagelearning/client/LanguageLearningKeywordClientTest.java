@@ -43,19 +43,25 @@ class LanguageLearningKeywordClientTest {
     private MockRestServiceServer server;
     private LanguageLearningKeywordClient client;
 
+    // 테스트마다 모의 교환을 준비하고 합성 키·고정 시계로 인증 계약을 재현한다.
     @BeforeEach
     void setup() {
         var properties = new LanguageLearningClientProperties();
         properties.getInternalJwt().setSecretBase64(Encoders.BASE64.encode(KEY));
         var jwt = new LanguageLearningInternalJwtProvider(properties, Clock.fixed(NOW, ZoneOffset.UTC));
+
+        // 서명 설정 이후 테스트 전용 전송기를 바인딩해 요청이 외부로 나가지 않도록 한다.
         var builder = RestClient.builder().baseUrl("http://ll.test").defaultHeader("Content-Type", "application/json");
         server = MockRestServiceServer.bindTo(builder).build();
         client = new LanguageLearningKeywordClient(builder.build(), jwt, new ObjectMapper().findAndRegisterModules());
     }
 
+    // Bearer 헤더를 검증해 테스트 계약의 발행자·수신자·서명과 일치하는 페이로드를 반환한다.
     private Claims claims(String authorization) {
         assertNotNull(authorization);
         assertTrue(authorization.startsWith("Bearer "));
+
+        // 접두어를 검사한 뒤 고정 시각과 서명 키로 파싱해 단순 Base64 디코딩과 구분한다.
         return Jwts.parser()
                 .clock(() -> Date.from(NOW))
                 .verifyWith(Keys.hmacShaKeyFor(KEY))
@@ -66,6 +72,7 @@ class LanguageLearningKeywordClientTest {
                 .getPayload();
     }
 
+    // 키워드 조회에서 실제 사용자의 전용 토큰과 요청 로케일을 전달하고 과거 Core 학습 상태는 토큰에 싣지 않는지 확인한다.
     @Test
     void getUsesKeywordPurposeAndLocaleWithoutCoreLearningFact() {
         // 준비: 학습 사실을 실어 보내지 않는 전용 인증 계약을 확인한다.
@@ -85,6 +92,7 @@ class LanguageLearningKeywordClientTest {
         server.verify();
     }
 
+    // 커스텀 키워드 추가와 변경이 기존 JSON 필드명과 각각 POST·PATCH 메서드로 전송되는지 확인한다.
     @Test
     void customPostAndPatchKeepTheExternalRecordFieldNames() {
         server.expect(requestTo(USER + "/custom"))
@@ -92,6 +100,8 @@ class LanguageLearningKeywordClientTest {
                 .andExpect(jsonPath("$.text").value("IT"))
                 .andExpect(jsonPath("$.type").value("TOPIC"))
                 .andRespond(withSuccess(ROW, MediaType.APPLICATION_JSON));
+
+        // 신규 추가 요청의 필드를 확인한 다음 변경은 대상 ID와 활성 필드만 보내는지 검사한다.
         server.expect(requestTo(USER + "/custom/10"))
                 .andExpect(method(HttpMethod.PATCH))
                 .andExpect(jsonPath("$.active").value(false))
@@ -101,12 +111,15 @@ class LanguageLearningKeywordClientTest {
         server.verify();
     }
 
+    // 시스템 키워드 선택은 PUT, 커스텀 삭제는 DELETE와 성공 확인 응답을 사용하는지 확인한다.
     @Test
     void selectionUsesPutAndDeleteChecksAcknowledgement() {
         server.expect(requestTo(USER + "/system/10/selection"))
                 .andExpect(method(HttpMethod.PUT))
                 .andExpect(jsonPath("$.selected").value(true))
                 .andRespond(withSuccess(ROW, MediaType.APPLICATION_JSON));
+
+        // 선택 변경의 DTO 응답과 별개로 삭제에는 성공 확인 값이 반환되도록 모의 요청을 설정한다.
         server.expect(requestTo(USER + "/custom/11"))
                 .andExpect(method(HttpMethod.DELETE))
                 .andRespond(withSuccess("true", MediaType.APPLICATION_JSON));
@@ -115,6 +128,7 @@ class LanguageLearningKeywordClientTest {
         server.verify();
     }
 
+    // 관리자 시스템 키워드 목록에 실제 행위자 ID와 ADMIN 역할을 보내고 JSON 배열을 목록으로 읽는지 확인한다.
     @Test
     void administratorUsesRealSubjectAndReturnsPlainList() {
         server.expect(requestTo(ADMIN))
@@ -128,6 +142,7 @@ class LanguageLearningKeywordClientTest {
         server.verify();
     }
 
+    // 주어진 날짜로 유효 키워드 후보를 조회하고 숙련도 없이 후보 키와 유효 시작일을 읽는지 확인한다.
     @Test
     void candidateQueryUsesDateAndLeavesMasteryOutOfTheContract() {
         server.expect(requestTo(USER + "/candidates?learningDate=2026-09-24"))
@@ -135,12 +150,15 @@ class LanguageLearningKeywordClientTest {
                         {"candidates":[{"key":"CUSTOM:10","text":"IT","source":"CUSTOM","type":"TOPIC",
                          "canonicalKey":"it","availableFrom":"2026-09-24"}]}
                         """, MediaType.APPLICATION_JSON));
+
+        // 정해 둔 학습일로 요청한 뒤 결과의 공개 후보 키와 적용 시작일을 확인한다.
         var rows = client.candidates(123L, LocalDate.of(2026, 9, 24));
         assertEquals("CUSTOM:10", rows.get(0).key());
         assertEquals(LocalDate.of(2026, 9, 24), rows.get(0).availableFrom());
         server.verify();
     }
 
+    // 필수 정렬 값이 없는 관리자 응답은 기본 0으로 읽지 않고 계약 오류가 되어야 한다.
     @Test
     void missingMandatoryFieldIsNotSilentlyConvertedToDefaultValue() {
         server.expect(requestTo(ADMIN))
@@ -150,6 +168,7 @@ class LanguageLearningKeywordClientTest {
         server.verify();
     }
 
+    // 카탈로그 배열이 null이면 빈 성공 결과로 바꾸지 않고 502를 반환하는지 확인한다.
     @Test
     void malformedResponseIsNotReturnedAsEmptyCatalog() {
         server.expect(requestTo(USER))
@@ -159,6 +178,7 @@ class LanguageLearningKeywordClientTest {
         server.verify();
     }
 
+    // 키워드 중복 오류의 원격 코드와 상태를 그대로 반환하고 쓰기를 재시도하지 않는지 확인한다.
     @Test
     void remoteBusinessErrorIsPreservedAndNotRetried() {
         server.expect(requestTo(USER + "/custom"))
@@ -174,6 +194,7 @@ class LanguageLearningKeywordClientTest {
         server.verify();
     }
 
+    // 키워드 서비스가 503을 반환하면 같은 상태로 종료하고 추가 조회가 없는지 확인한다.
     @Test
     void serverErrorIsNotAutomaticallyRetried() {
         server.expect(requestTo(USER))

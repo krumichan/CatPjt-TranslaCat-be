@@ -86,6 +86,7 @@ public class NovelAudioAssetStore {
                 pronunciationVersion, leaseMillis, voice, "ogg");
     }
 
+    // 음성 키의 생성 또는 업로드를 선점한다. 현재 상태가 복구 가능한 경우에만 소유권을 다시 등록한다.
     private Claim claim(String identity, String sourceKey, long actor, String language, int partIndex,
             String textSha256, String model, String pronunciationVersion, long leaseMillis, String preparedVoice,
             String format) {
@@ -106,6 +107,7 @@ public class NovelAudioAssetStore {
                 return new Claim(find(identity).orElseThrow(), true);
             } catch (DuplicateKeyException existing) {
                 // 정상 자산·진행 중 자산은 재합성 대상이 아니다. 만료된 upload는 같은 바이트를 복구한다.
+                // 같은 자산을 먼저 등록한 행을 읽은 뒤 필요한 복구 범위를 결정한다.
                 Asset current = find(identity).orElseThrow();
                 if (preparedVoice != null && ("UNCERTAIN".equals(current.state())
                         || "GENERATING".equals(current.state()) && current.leaseUntil() < now)) {
@@ -124,6 +126,8 @@ public class NovelAudioAssetStore {
                             owner, now + leaseMillis, now, identity);
                     return new Claim(find(identity).orElseThrow(), changed == 1);
                 }
+
+                // 합성 이후 업로드가 실패한 상태는 같은 시도의 바이트로 복구한다.
                 if ("UPLOAD_FAILED".equals(current.state())
                         || "UPLOADING".equals(current.state()) && current.leaseUntil() < now) {
                     int changed = jdbc.update("UPDATE novel_audio_asset SET state='UPLOADING',owner_token=?,"
@@ -150,10 +154,16 @@ public class NovelAudioAssetStore {
                 System.currentTimeMillis(), owner.identity(), owner.owner(), owner.fence());
     }
 
+    /**
+     * 현재 생성 소유권으로 객체 업로드에 필요한 체크섬과 메타데이터를 확정한다.
+     * @return 업로드에 사용할 갱신된 자산
+     * @throws NovelProblem 자산의 소유권이나 실행 상태가 변경됐을 때
+     */
     public Asset uploading(Asset owner, String objectKey, String checksum, long bytes, String contentType,
             Double duration, long leaseMillis) {
         // 탈퇴 접수와 같은 사용자 잠금 안에서 쓰기 전체를 확정한다.
         return withAssetOwner(owner.actor(), () -> {
+            // 생성 상태와 소유권 세대가 모두 일치해야 생성 바이트의 저장 의도를 다음 상태에 기록한다.
             int changed = jdbc.update("UPDATE novel_audio_asset SET state='UPLOADING',object_key=?,checksum_sha256=?,"
                             + "bytes=?,content_type=?,duration_seconds=?,lease_until=?,updated_at=? "
                             + "WHERE identity_hash=? AND owner_token=? AND fence=? AND state='GENERATING'",
@@ -165,9 +175,14 @@ public class NovelAudioAssetStore {
         });
     }
 
+    /**
+     * 검증된 객체가 있는 현재 소유자의 업로드를 재생 가능한 상태로 확정한다.
+     * @throws NovelProblem 업로드 시작 시 받은 소유권이 현재 자산과 일치하지 않을 때
+     */
     public void ready(Asset owner) {
         // 탈퇴 접수와 같은 사용자 잠금 안에서 쓰기 전체를 확정한다.
         withAssetOwner(owner.actor(), () -> {
+            // 객체 확인을 끝낸 업로드 한 건만 준비 상태로 변경하고 해당 시도의 실행 소유권을 해제한다.
             int changed = jdbc.update("UPDATE novel_audio_asset SET state='READY',owner_token=NULL,lease_until=0,"
                             + "updated_at=? WHERE identity_hash=? AND owner_token=? AND fence=? AND state='UPLOADING'",
                     System.currentTimeMillis(), owner.identity(), owner.owner(), owner.fence());
@@ -192,6 +207,10 @@ public class NovelAudioAssetStore {
                 System.currentTimeMillis(), asset.identity(), asset.objectKey());
     }
 
+    /**
+     * 같은 계정과 원문 버전의 음성 조각을 준비된 자산 및 번역 기준에 연결한다.
+     * 동일 조각을 재생성하면 현재 연결을 갱신한다. 신규 연결이 경합하면 같은 연결 키로 다시 갱신한다.
+     */
     public void link(String sourceKey, String revision, long actor, String segmentId, String language, int partIndex,
             String assetId, String translationCacheKey) {
         // 탈퇴 접수와 같은 사용자 잠금 안에서 쓰기 전체를 확정한다.
@@ -204,6 +223,7 @@ public class NovelAudioAssetStore {
             if (updated == 1)
                 return;
             try {
+                // 기존 연결 갱신이 없을 때만 삽입을 시도한다. 다른 트랜잭션이 먼저 연결하면 해당 행을 갱신한다.
                 jdbc.update("INSERT INTO novel_audio_segment_link(source_key,source_revision,actor_id,segment_id,"
                                 + "language,part_index,asset_id,translation_cache_key) VALUES(?,?,?,?,?,?,?,?)",
                         sourceKey, revision, actor, segmentId, language, partIndex, assetId, translationCacheKey);
@@ -216,11 +236,16 @@ public class NovelAudioAssetStore {
         });
     }
 
+    // 자산의 저장 행을 복원한다. 크기와 길이의 SQL null을 실제 숫자 0과 구별한다.
     private Asset map(ResultSet row, int ignored) throws SQLException {
         long bytes = row.getLong("bytes");
         Long size = row.wasNull() ? null : bytes;
+
+        // JDBC의 wasNull은 가장 최근 읽기 결과에만 적용되므로 각 숫자를 읽은 직후 확인한다.
         double duration = row.getDouble("duration_seconds");
         Double seconds = row.wasNull() ? null : duration;
+
+        // 선택적인 숫자값을 복원한 뒤 저장 파일과 소유권의 나머지 필드를 조합한다.
         return new Asset(row.getString("asset_id"), row.getString("identity_hash"), row.getString("source_key"),
                 row.getLong("actor_id"), row.getString("language"), row.getInt("part_index"),
                 row.getString("text_sha256"), row.getString("model_name"), row.getString("object_key"),

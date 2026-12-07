@@ -190,6 +190,7 @@ class ImageTranslationContractsTest {
 
             // 時刻を進める代わりに期限を過去に固定し、所有者と他人の応答を比較する。
             store.transaction(() -> {
+                // 対象ジョブだけをロックして期限を過去に設定し、同じ API から期限切れを観測する。
                 var job = store.find(id, true);
                 job.expiresAt = 1;
                 store.save(job, 1);
@@ -228,6 +229,7 @@ class ImageTranslationContractsTest {
             for (int index = 0; index < concurrentRequests; index++) {
                 String key = "quota-" + index;
                 results.add(executor.submit(() -> {
+                    // 全てのワーカーが別のキーを準備してから一斉に開始し、同じ所有者の上限行を競合させる。
                     ready.countDown();
                     assertTrue(start.await(15, TimeUnit.SECONDS));
                     try {
@@ -317,7 +319,7 @@ class ImageTranslationContractsTest {
         }
     }
 
-    // 機能専用の所有者ロックを検証するため共有アカウント契約は有効として扱う。
+    // 共有アカウントが常に有効と答えるテスト用の境界を返す。所有者の登録と排他は実際の JDBC ストアに任せる。
     private static AccountDataLifecycleAccess activeAccount() {
         var account = mock(AccountDataLifecycleAccess.class);
         when(account.lockActive(anyLong())).thenReturn(true);
@@ -333,7 +335,7 @@ class ImageTranslationContractsTest {
         }
     }
 
-    // JPEG SOI の直後に EXIF orientation=6 の最小 APP1 セグメントを挿入する。
+    // 入力 JPEG の先頭マーカーの後に時計回り 90 度の EXIF を挿入して新しいバイト列を返す。
     private static byte[] withClockwiseQuarterTurn(byte[] jpeg) throws IOException {
         byte[] segment = ByteBuffer.allocate(36)
                 .putShort((short) 0xffe1)
@@ -351,6 +353,8 @@ class ImageTranslationContractsTest {
                 .putShort((short) 0)
                 .putInt(0)
                 .array();
+
+        // APP1 を組み立ててから開始マーカーと残りの JPEG の間に書き込み、画像自体は再エンコードしない。
         try (var encoded = new ByteArrayOutputStream()) {
             encoded.write(jpeg, 0, 2);
             encoded.write(segment);
@@ -359,7 +363,7 @@ class ImageTranslationContractsTest {
         }
     }
 
-    // 公開する翻訳・座標の形を保持しつつ、狙った値だけを差し替えられる応答を作る。
+    // 幅と領域の右端・読み順を指定した一領域の READY 応答を返す。変える項目を限定して個別の契約違反を検証できる。
     private static JsonNode pageResponse(int right, int order, int width) throws JsonProcessingException {
         return new ObjectMapper().readTree("""
                 {

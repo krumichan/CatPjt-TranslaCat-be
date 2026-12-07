@@ -27,14 +27,18 @@ class LanguageLearningPracticeClientTest {
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     private final LanguageLearningPracticeClient client = client();
 
+    // 합성 서명 키와 루프백 없이 응답을 고정하는 HTTP 대역으로 읽기 클라이언트를 반환한다.
     private LanguageLearningPracticeClient client() {
         var properties = new LanguageLearningClientProperties();
         properties.getInternalJwt().setSecretBase64(Base64.getEncoder().encodeToString(new byte[32]));
+
+        // 합성 서명 값을 구성한 뒤 HTTP 대역이 연결된 빌더로 클라이언트를 만든다.
         return new LanguageLearningPracticeClient(builder.build(),
                 new LanguageLearningInternalJwtProvider(properties, Clock.systemUTC()),
                 new ObjectMapper().findAndRegisterModules());
     }
 
+    // 사용자 인증과 모드·영역만으로 오늘 연습을 조회하고 LL의 대기 상태와 문항 수가 유지되는지 확인한다.
     @Test
     void todayForwardsOnlyModeAndKeepsPendingContract() {
         // 준비: 날짜·밴드·키워드·문항 계획은 LL이 준비한다.
@@ -61,9 +65,10 @@ class LanguageLearningPracticeClientTest {
         server.verify();
     }
 
+    // 읽기 답안 제출 실패가 원격 상태와 코드를 유지하고 두 번째 제출을 하지 않는지 검증한다.
     @Test
     void answerPreservesOriginalBusinessFailureWithoutRetry() {
-        // 준비
+        // 응답 대역은 원본 답안과 일치할 때만 업무 거절을 반환한다. 같은 전송이 한 번만 일어나야 한다.
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/practice/questions/-12/answers"))
                 .andExpect(content().json("{\"answer\":[\"A\"]}", true))
                 .andRespond(withStatus(HttpStatus.BAD_REQUEST)
@@ -80,9 +85,10 @@ class LanguageLearningPracticeClientTest {
         server.verify();
     }
 
+    // 성공 상태로 돌아와도 세트 필수 값이 빠지면 DTO 계약 오류가 되는지 확인한다.
     @Test
     void malformedSuccessIsAContractFailure() {
-        // 준비
+        // 네트워크는 정상인 응답에서 세트 ID만 남겨 응답 검증 경계를 확인한다.
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/practice/sets/-1"))
                 .andRespond(withSuccess("{\"practiceSetId\":-1}", MediaType.APPLICATION_JSON));
 

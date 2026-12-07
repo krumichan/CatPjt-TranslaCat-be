@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class RemoteGrowthGatewayTest {
+    // 성장 조회는 사용자와 필요한 키만 현재 LL에 전달하고 받은 스냅샷을 반환해야 한다.
     @Test
     void currentSnapshotUsesOnlyRemoteClientWithoutCoreDatabase() {
         // 준비: DataSource나 이관 저장소 없이 현재 조회 client만 조립한다.
@@ -38,6 +39,7 @@ class RemoteGrowthGatewayTest {
         assertEquals("Growth HTTP client is required.", failure.getMessage());
     }
 
+    // 같은 조회에서 두 번째 페이지의 revision이 바뀌면 첫 번째 페이지까지 포함한 부분 목록도 반환하지 않아야 한다.
     @Test
     void changedRevisionDoesNotReturnMixedPages() {
         // 준비: 현재 LL 결과가 페이지 사이에서 변경된 상태를 구성한다.
@@ -58,9 +60,10 @@ class RemoteGrowthGatewayTest {
         assertEquals("GROWTH_READ_CHANGED", failure.getErrorCode());
     }
 
+    // 다음 커서가 현재와 같으면 추가 원격 호출을 시작하지 않고 실패하는지 확인한다.
     @Test
     void cursorMustAdvanceAcrossCurrentPages() {
-        // 준비
+        // 현재 커서 값이 다음 페이지에서도 그대로인 응답을 구성해 페이징이 제자리에서 반복되는 것을 검사한다.
         var client = mock(GrowthHttpClient.class);
         var date = LocalDate.parse("2026-09-27");
         when(client.activities(123, null, date, date, 0))

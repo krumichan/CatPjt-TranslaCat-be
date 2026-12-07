@@ -51,6 +51,7 @@ class VoiceFinalizationConcurrencyTest {
     private VoiceStreamContext stream;
     private ObjectMapper mapper;
 
+    // 격리 H2와 실제 트랜잭션 프록시를 열어 각 테스트마다 새 사용자·Voice 연결 문맥을 만든다.
     @BeforeEach
     void prepare() {
         // 준비: Voice/User 엔티티만 사용하는 별도 H2 DB와 실제 Spring 트랜잭션 프록시를 구성한다.
@@ -65,6 +66,7 @@ class VoiceFinalizationConcurrencyTest {
         var entityManager =
                 SharedEntityManagerCreator.createSharedEntityManager(beans.getBean(EntityManagerFactory.class));
 
+        // 연결 문맥을 배포 코드와 같은 저장 경계로 만든다. 사용자를 먼저 기록하고 세션 ID를 얻은 뒤 테스트 워커에 넘긴다.
         stream = transactions.execute(status -> {
             User user =
                     User.createLocalUser("voice-test@example.invalid", "unused", "Voice test", Role.USER, "voice-test");
@@ -84,6 +86,7 @@ class VoiceFinalizationConcurrencyTest {
         }
     }
 
+    // 진행 중인 마지막 저장과 실패 정리가 같은 세션 잠금을 사용하고, 실패 정리가 끝나도 사용량 기록은 보존되는지 확인한다.
     @Test
     void failureWaitsForInFlightFinalThenDeletesItsTranscript() throws Exception {
         // 준비: Final 저장 트랜잭션이 세션 잠금을 잡은 뒤 commit 직전에 멈춘다.
@@ -92,12 +95,13 @@ class VoiceFinalizationConcurrencyTest {
         var failureStarted = new CountDownLatch(1);
 
         try (var workers = Executors.newFixedThreadPool(2)) {
-            var writer = CompletableFuture.runAsync(()
-                                                            -> transactions.executeWithoutResult(status -> {
-                finals.persistTranscriptFinal(stream, transcript("final-1"), 1);
-                finalWritten.countDown();
-                await(releaseFinal);
-            }),
+            // 저장 작업이 잠금을 쥔 뒤 대기 신호를 보내고 테스트에서 다음 정리를 걸 수 있도록 열어 둔다.
+            var writer = CompletableFuture.runAsync(
+                    () -> transactions.executeWithoutResult(status -> {
+                        finals.persistTranscriptFinal(stream, transcript("final-1"), 1);
+                        finalWritten.countDown();
+                        await(releaseFinal);
+                    }),
                     workers);
 
             try {
@@ -125,6 +129,7 @@ class VoiceFinalizationConcurrencyTest {
         }
     }
 
+    // 늦은 완료 작업이 실패 트랜잭션 종료를 기다린 다음 확정 상태를 읽고, 삭제된 녹취를 다시 만들지 않는지 확인한다.
     @Test
     void lateCompletedWaitsForFailureAndCannotRecreateDeletedTranscript() throws Exception {
         // 준비: 원문 저장 후 실패/미보관 삭제 트랜잭션을 commit 직전에 멈춘다.
@@ -134,12 +139,13 @@ class VoiceFinalizationConcurrencyTest {
         var completionStarted = new CountDownLatch(1);
 
         try (var workers = Executors.newFixedThreadPool(2)) {
-            var failure = CompletableFuture.runAsync(()
-                                                             -> transactions.executeWithoutResult(status -> {
-                commands.fail(stream.userId(), stream.sessionId());
-                failureApplied.countDown();
-                await(releaseFailure);
-            }),
+            // 미보관 정리의 변경을 기록하되 아직 커밋되지 않은 상태에서 별도 완료 작업을 진입시킨다.
+            var failure = CompletableFuture.runAsync(
+                    () -> transactions.executeWithoutResult(status -> {
+                        commands.fail(stream.userId(), stream.sessionId());
+                        failureApplied.countDown();
+                        await(releaseFailure);
+                    }),
                     workers);
 
             try {
@@ -170,6 +176,7 @@ class VoiceFinalizationConcurrencyTest {
         }
     }
 
+    // 종료 콜백 뒤에도 남은 채널 오류가 완료 요청을 실패시키고 미보관 원문을 삭제하는지 확인한다.
     @Test
     void disconnectedCallbackKeepsErrorAndLaterCompletionDeletesUnretainedTranscript() {
         // 준비: 마지막 원문을 저장한 뒤 ACK 없이 끊긴 채널을 DB에 남긴다.
@@ -187,6 +194,7 @@ class VoiceFinalizationConcurrencyTest {
         assertThat(segments.count()).isZero();
     }
 
+    // 같은 채널의 새 연결이 정상 종료하면 이전 소켓의 오류가 세션 완료 판정에 남지 않는지 확인한다.
     @Test
     void successfullyReconnectedChannelDoesNotKeepAnObsoleteFailure() {
         // 준비: 오류가 났지만 새 연결에서 정상 처리를 마치고 disconnect한 채널이다.
@@ -202,6 +210,7 @@ class VoiceFinalizationConcurrencyTest {
                 .isEqualTo(VoiceSessionStatus.COMPLETED);
     }
 
+    // HTTP 요청의 오래된 행 버전과 별도 워커의 새 원문 커밋이 겹쳐도 완료 시 최신 사용량을 유지하고 미보관 원문만 삭제하는지 검증한다.
     @Test
     void completingRequestRefreshesCachedSessionAfterConcurrentFinalCommit() throws Exception {
         // 준비: OSIV처럼 HTTP 요청 하나가 두 트랜잭션 사이에도 같은 EntityManager를 유지한다.
@@ -235,6 +244,7 @@ class VoiceFinalizationConcurrencyTest {
         assertThat(usage.count()).isEqualTo(1);
     }
 
+    // 종료 대기 실패에서도 최신 저장 상태를 다시 읽고 마지막 사용량과 실패 정리를 함께 보존하는지 확인한다.
     @Test
     void failedDrainRefreshesCachedUsageBeforeDeletingUnretainedTranscript() throws Exception {
         // 준비: 완료 대기 실패도 요청에 남아 있는 이전 version으로 저장하지 않아야 한다.
@@ -264,9 +274,11 @@ class VoiceFinalizationConcurrencyTest {
         assertThat(usage.count()).isEqualTo(1);
     }
 
+    // 최종 원문을 저장하며 같은 트랜잭션에서 언어 잠금을 갱신해도 아직 커밋되지 않은 사용량이 사라지지 않는지 확인한다.
     @Test
     void nestedLanguageUpdatePreservesFinalUsageInTheSameTransaction() {
         // 준비: Final 저장 중 언어 lock 갱신이 같은 세션을 다시 조회한다.
+        // 현재 연결이 해당 채널을 소유한다는 상태를 먼저 저장해야 발화의 언어 변경이 같은 채널에 반영된다.
         transactions.executeWithoutResult(status -> {
             var channel = VoiceSessionChannel.create(
                     sessions.findById(stream.sessionId()).orElseThrow(), VoiceChannel.REMOTE, null);
@@ -287,6 +299,7 @@ class VoiceFinalizationConcurrencyTest {
                 .isEqualTo("en");
     }
 
+    // 세션 종료 뒤 완료되지 않은 번역은 기존 원문을 보존한 채 재시도 가능한 실패로 남는지 확인한다.
     @Test
     void completionMakesOrphanedTranslationsRetryableAndKeepsSource() {
         // 준비: 재접속 전 번역을 받지 못한 원문이 보관 세션에 남는다.
@@ -304,11 +317,14 @@ class VoiceFinalizationConcurrencyTest {
         assertThat(segment.getErrorCode()).isEqualTo(VoiceErrorCode.AI_CONNECTION_CLOSED);
     }
 
+    // 기존 완료 세션에 남아 있던 미완료 번역을 반복 종료가 정리하며 완료 시각과 사용량을 변경하지 않는지 검사한다.
     @Test
     void repeatedCompletionRepairsPreviouslyCompletedSessionWithOrphanedTranslations() {
         // 준비: 이전 버전이 완료 상태만 저장하고 미완료 문장을 남긴 데이터를 구성한다.
         var retained = createRetainedSession();
         finals.persistTranscriptFinal(retained, transcript("legacy-orphan"), 1);
+
+        // 최종 원문을 저장한 뒤 현재 완료 명령을 쓰지 않고 이전 버전의 완료 상태를 구성해 미완료 행을 남긴다.
         transactions.executeWithoutResult(status -> {
             var session = sessions.findOwnedForUpdate(retained.sessionId(), retained.userId()).orElseThrow();
             session.startCompleting();
@@ -332,6 +348,7 @@ class VoiceFinalizationConcurrencyTest {
         assertThat(usage.count()).isEqualTo(1);
     }
 
+    // 보관 세션의 반복 종료가 기존 실패 상태·시각·원문과 사용량을 바꾸지 않는지 확인한다.
     @Test
     void repeatedFailedCompletionPreservesFailureTimestampAndRetainedSource() {
         // 준비: 종료 실패 전에 확정 원문을 저장한 보관 세션이다.
@@ -358,6 +375,7 @@ class VoiceFinalizationConcurrencyTest {
         assertThat(usage.count()).isEqualTo(1);
     }
 
+    // 실패와 동시에 종료 정리가 도착하면 행 잠금 해제 이후에도 실패 상태를 유지하는지 검증한다.
     @Test
     void concurrentCleanupWaitsForFailureAndCannotTurnItIntoCompleted() throws Exception {
         // 준비: 첫 종료 요청이 시작된 뒤 실패 트랜잭션이 row lock을 보유한다.
@@ -368,12 +386,12 @@ class VoiceFinalizationConcurrencyTest {
         var cleanupStarted = new CountDownLatch(1);
 
         try (var workers = Executors.newFixedThreadPool(2)) {
-            var failure = CompletableFuture.runAsync(()
-                                                             -> transactions.executeWithoutResult(status -> {
-                commands.fail(stream.userId(), stream.sessionId());
-                failureApplied.countDown();
-                await(releaseFailure);
-            }),
+            var failure = CompletableFuture.runAsync(
+                    () -> transactions.executeWithoutResult(status -> {
+                        commands.fail(stream.userId(), stream.sessionId());
+                        failureApplied.countDown();
+                        await(releaseFailure);
+                    }),
                     workers);
 
             try {
@@ -402,6 +420,7 @@ class VoiceFinalizationConcurrencyTest {
         }
     }
 
+    // 동일 시험 사용자의 녹취 보관 세션을 별도 트랜잭션에 저장하고 중계 문맥을 반환한다.
     private VoiceStreamContext createRetainedSession() {
         return transactions.execute(status -> {
             var owner = sessions.findById(stream.sessionId()).orElseThrow().getUser();
@@ -412,6 +431,7 @@ class VoiceFinalizationConcurrencyTest {
         });
     }
 
+    // 기존 채널의 실패와 이어지는 해제를 저장하고, 선택 시 새 연결로 복구하는 상태까지 재현한다.
     private void storeFailedChannel(boolean reconnect) {
         transactions.executeWithoutResult(status -> {
             var session = sessions.findById(stream.sessionId()).orElseThrow();
@@ -420,6 +440,8 @@ class VoiceFinalizationConcurrencyTest {
             channel.streaming("old");
             channel.error("old");
             channel.disconnected("old");
+
+            // 기존 소켓의 오류가 확정된 상태를 먼저 만든다. 복구 시에는 새 ID의 연결과 해제 순서를 실제 엔티티로 실행한다.
             if (reconnect) {
                 channel.connecting("new");
                 channel.streaming("new");
@@ -429,6 +451,7 @@ class VoiceFinalizationConcurrencyTest {
         });
     }
 
+    // 지정 이벤트 ID로 음성 길이와 원문·감지 언어가 있는 최종 전사 이벤트를 반환한다.
     private ObjectNode transcript(String eventId) {
         var event = mapper.createObjectNode();
         event.put("eventId", eventId);
@@ -440,6 +463,7 @@ class VoiceFinalizationConcurrencyTest {
         return event;
     }
 
+    // 원래 전사 자료 위에 대상 언어와 번역을 덧붙인 완료 이벤트를 반환한다.
     private ObjectNode completed(String eventId) {
         var event = transcript(eventId);
         event.put("targetLanguage", "ko");
@@ -470,6 +494,7 @@ class VoiceFinalizationConcurrencyTest {
                     "sa", "");
         }
 
+        // 테스트가 사용하는 엔티티만 등록해 각 격리 DB에 자동으로 스키마를 만들고 닫을 때 정리한다.
         @Bean
         LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource dataSource) {
             var factory = new LocalContainerEntityManagerFactoryBean();

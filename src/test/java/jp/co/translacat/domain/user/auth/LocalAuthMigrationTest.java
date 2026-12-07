@@ -17,6 +17,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class LocalAuthMigrationTest {
+    // TiDB용 인증 SQL의 반복 적용과 후속 복구 변경을 격리 H2에서 실행해 기존 계정·사용량 보존 및 JPA 매핑을 검증한다.
     @Test
     void tidbCompatibleSqlIsRepeatableAndMatchesJpaMappings() throws Exception {
         // 준비: 인증 확장 전 구조에 현행 공통 계정 상태 컬럼을 갖추고 기존 Google 회원을 격리 H2에 만든다.
@@ -52,6 +53,8 @@ class LocalAuthMigrationTest {
             // 실행: 실제 TiDB용 SQL을 적용하고 quota 사용량을 만든 뒤 같은 SQL을 재실행한다.
             var migration = new FileSystemResource("scripts/sql/20261011_local_auth.sql");
             ScriptUtils.executeSqlScript(connection, migration);
+
+            // 첫 적용으로 생긴 quota에 사용량을 기록한 뒤 재실행해 초기값으로 덮어쓰지 않는지 본다.
             statement.execute("update auth_email_quota set reserved_count = 7 where id = 1");
             ScriptUtils.executeSqlScript(connection, migration);
 

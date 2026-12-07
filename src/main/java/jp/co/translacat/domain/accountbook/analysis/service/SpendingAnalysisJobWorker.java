@@ -20,10 +20,16 @@ public class SpendingAnalysisJobWorker {
     private final ExecutorService executor =
             new ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.SECONDS, new SynchronousQueue<>());
 
+    /**
+     * 만료된 분석 작업을 먼저 종료 처리한 뒤 여유가 있는 워커에 다음 DB 작업을 배정한다.
+     * 워커가 모두 사용 중이면 배정을 멈추고 나머지는 DB에서 대기한다.
+     */
     @Scheduled(fixedDelayString = "${account-book.spending-analysis.poll-delay-ms:2000}")
     public void poll() {
         // 긴 호출은 별도 워커가 실행하며 메모리 큐 대신 DB에만 대기 작업을 둔다.
         jobs.expire();
+
+        // 이번 배정 전에 만료가 처리되어야 기한을 지난 요청이 워커를 차지하지 않는다. 메모리 대기열은 사용하지 않는다.
         for (int index = 0; index < WORKERS; index++) {
             try {
                 executor.execute(jobs::runNext);

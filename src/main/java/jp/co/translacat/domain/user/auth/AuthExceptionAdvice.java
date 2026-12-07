@@ -16,9 +16,17 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(basePackages = {"jp.co.translacat.domain.user.auth", "jp.co.translacat.domain.user.controller",
-                              "jp.co.translacat.domain.user.deletion"})
+@RestControllerAdvice(basePackages = {
+    "jp.co.translacat.domain.user.auth",
+    "jp.co.translacat.domain.user.controller",
+    "jp.co.translacat.domain.user.deletion"
+})
 public class AuthExceptionAdvice {
+    /**
+     * 인증 서비스가 지정한 공개 코드, 메시지, HTTP 상태와 필요한 경우 재시도 안내를 응답으로 보낸다.
+     * @param exception 이미 공개 가능한 값으로 구성된 인증 예외
+     * @return 캐시하지 않는 인증 오류 응답
+     */
     @ExceptionHandler(AuthException.class)
     public ResponseEntity<ResponseDto<AuthError>> handleAuth(AuthException exception) {
         return error(exception.getStatus(), exception.getErrorCode(), exception.getMessage(),
@@ -44,6 +52,7 @@ public class AuthExceptionAdvice {
                 HttpStatus.UNAUTHORIZED, "AUTH_TOKEN_INVALID", "인증이 만료되었습니다. 다시 로그인해주세요.", null);
     }
 
+    // 공개 오류를 공통 응답으로 감싸고 모든 인증 실패에 캐시 금지, 대기 시간이 있는 실패에 Retry-After를 적용한다.
     private ResponseEntity<ResponseDto<AuthError>> error(
             HttpStatus status, String code, String message, Integer retryAfterSeconds) {
         HttpHeaders headers = new HttpHeaders();
@@ -51,6 +60,8 @@ public class AuthExceptionAdvice {
         if (retryAfterSeconds != null) {
             headers.set(HttpHeaders.RETRY_AFTER, Integer.toString(Math.max(1, retryAfterSeconds)));
         }
+
+        // 헤더를 먼저 확정한 뒤 동일한 상태 코드와 공개 오류를 본문에 담는다.
         return new ResponseEntity<>(
                 ResponseUtil.ok(status.value(), message, new AuthError(code, retryAfterSeconds)), headers, status);
     }

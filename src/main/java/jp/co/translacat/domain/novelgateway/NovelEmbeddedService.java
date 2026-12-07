@@ -141,6 +141,10 @@ public class NovelEmbeddedService {
             }
             return result;
         }
+        // 내장 엔진은 앞 조각의 완료를 보장할 수 없으므로 일반 경로에서 이어받을 수 있게 응답한다.
+        if (request.afterSegmentId() != null) {
+            throw new NovelGatewayException(409, "NOVEL_AUDIO_READ_AHEAD_UNAVAILABLE", false);
+        }
         return call(()
                             -> "ko".equals(request.targetLanguage())
                         ? reader.audio(key(address), actor, request.revision(), request.segmentId(), request.language(),

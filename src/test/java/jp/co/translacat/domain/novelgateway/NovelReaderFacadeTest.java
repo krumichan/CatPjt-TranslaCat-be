@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.novelgateway;
 
+import jp.co.translacat.infrastructure.novel.client.NovelGatewayException;
 import jp.co.translacat.domain.user.entity.User;
 import jp.co.translacat.domain.user.enums.Role;
 import jp.co.translacat.global.security.UserPrincipal;
@@ -12,6 +13,22 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class NovelReaderFacadeTest {
+    @Test
+    void acceptsOnlyOpeningQwenFollowUps() {
+        var request = new NovelReaderCommandService.AudioRequest(
+                "r1", "s2", "ja", 0, "ko", "qwen-prepared-02", 0, null, "s1");
+        assertThat(request.afterSegmentId()).isEqualTo("s1");
+        assertThat(new NovelReaderCommandService.AudioRequest(
+                "r1", "s2", "ja", 0, "ko", "qwen-prepared-02", 0, null).afterSegmentId()).isNull();
+
+        assertThatThrownBy(() -> new NovelReaderCommandService.AudioRequest(
+                "r1", "s2", "ja", 0, "ko", "marin", null, null, "s1"))
+                .isInstanceOf(NovelGatewayException.class);
+        assertThatThrownBy(() -> new NovelReaderCommandService.AudioRequest(
+                "r1", "s2", "ja", 1, "ko", "qwen-prepared-02", 0, null, "s1"))
+                .isInstanceOf(NovelGatewayException.class);
+    }
+
     private final NovelReaderQueryService queries = mock(NovelReaderQueryService.class);
     private final NovelReaderCommandService commands = mock(NovelReaderCommandService.class);
     private final NovelReaderFacade facade = new NovelReaderFacade(queries, commands);

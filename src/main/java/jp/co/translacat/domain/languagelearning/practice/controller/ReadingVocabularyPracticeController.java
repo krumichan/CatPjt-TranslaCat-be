@@ -1,8 +1,10 @@
 package jp.co.translacat.domain.languagelearning.practice.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jp.co.translacat.domain.languagelearning.common.enums.PracticeDomain;
 import jp.co.translacat.domain.languagelearning.practice.dto.request.PracticeAnswerSubmitRequestDto;
 import jp.co.translacat.domain.languagelearning.practice.dto.response.*;
+import jp.co.translacat.domain.languagelearning.practice.port.PracticeGateway.ReadingStudyAction;
 import jp.co.translacat.domain.languagelearning.practice.service.PracticeFacade;
 import jp.co.translacat.domain.languagelearning.practice.service.VocabularyMasteryQueryService;
 import jp.co.translacat.global.dto.ResponseDto;
@@ -56,6 +58,30 @@ public class ReadingVocabularyPracticeController {
     public ResponseDto<PracticeAnswerResultResponseDto> submit(@AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long questionId, @RequestBody PracticeAnswerSubmitRequestDto request) {
         return ResponseUtil.ok(practiceFacade.submit(SecurityUtil.getLoginUserId(principal), questionId, request));
+    }
+
+    /** 독해 복습 자료를 조회한다. 별도 비용이 드는 요청은 발생하지 않는다. */
+    @GetMapping("/sets/{setId}/questions/{questionId}/study")
+    public ResponseDto<JsonNode> readingStudy(@AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long setId, @PathVariable Long questionId) {
+        return ResponseUtil.ok(practiceFacade.readingStudy(SecurityUtil.getLoginUserId(principal),
+                setId, questionId, ReadingStudyAction.GET));
+    }
+
+    /** 최초 답안 전 후리가나 보기 요청을 기록한다. */
+    @PostMapping("/sets/{setId}/questions/{questionId}/study/furigana")
+    public ResponseDto<JsonNode> markFurigana(@AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long setId, @PathVariable Long questionId) {
+        return ResponseUtil.ok(practiceFacade.readingStudy(SecurityUtil.getLoginUserId(principal),
+                setId, questionId, ReadingStudyAction.FURIGANA));
+    }
+
+    /** 제출이 확인된 지문의 문단별 번역을 요청한다. */
+    @PostMapping("/sets/{setId}/questions/{questionId}/study/translations")
+    public ResponseDto<JsonNode> prepareTranslation(@AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long setId, @PathVariable Long questionId) {
+        return ResponseUtil.ok(practiceFacade.readingStudy(SecurityUtil.getLoginUserId(principal),
+                setId, questionId, ReadingStudyAction.TRANSLATIONS));
     }
 
     @GetMapping("/vocabulary/mastery")

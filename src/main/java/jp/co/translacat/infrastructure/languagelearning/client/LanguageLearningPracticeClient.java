@@ -2,6 +2,7 @@ package jp.co.translacat.infrastructure.languagelearning.client;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JavaType;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import jp.co.translacat.domain.languagelearning.common.enums.PracticeDomain;
@@ -75,6 +76,17 @@ public class LanguageLearningPracticeClient implements PracticeGateway {
             Long userId, Long questionId, PracticeAnswerSubmitRequestDto request) {
         return post(
                 userId, "/questions/" + id(questionId) + "/answers", request, PracticeAnswerResultResponseDto.class);
+    }
+
+    /** 독해 복습 조회와 보조 요청은 지정된 LL 경로에만 전달한다. */
+    @Override
+    public JsonNode readingStudy(Long userId, Long setId, Long questionId, ReadingStudyAction action) {
+        String path = "/sets/" + id(setId) + "/questions/" + id(questionId) + "/study";
+        return switch (action) {
+            case GET -> read(http.get().uri(ROOT + path), userId, type(JsonNode.class));
+            case FURIGANA -> post(userId, path + "/furigana", Map.of(), JsonNode.class);
+            case TRANSLATIONS -> post(userId, path + "/translations", Map.of(), JsonNode.class);
+        };
     }
 
     @Override

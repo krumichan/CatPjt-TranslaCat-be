@@ -26,10 +26,12 @@ class AccountDeletionRemoteClientsTest {
     private final AtomicReference<String> authorization = new AtomicReference<>();
     private final AtomicReference<String> requestBody = new AtomicReference<>();
 
+    // 외부 서비스 없이 CHAT·LL 요청의 본문과 인증 헤더를 관찰할 로컬 HTTP 대역과 클라이언트를 준비한다.
     @BeforeEach
     void prepare() throws Exception {
         // 준비: 고정 loopback fixture만 사용하며 실제 서비스나 사용자 데이터에는 연결하지 않는다.
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        // 호출을 먼저 기록하고 capability 경로와 삭제 경로에 해당하는 서로 다른 응답을 돌려준다.
         server.createContext("/", exchange -> {
             authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             requestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
@@ -61,6 +63,7 @@ class AccountDeletionRemoteClientsTest {
         server.stop(0);
     }
 
+    // 기능 확인은 본문 없이 보내고 삭제에는 현재 사용자를 대상으로 한 제한 시간·범위의 서비스 인증만 사용하는지 검증한다.
     @Test
     void capabilitiesAreReadOnlyAndDeletionUsesSeparateServiceTokenWithoutPublicUserRoles() {
         // 준비
@@ -89,6 +92,7 @@ class AccountDeletionRemoteClientsTest {
                 .doesNotContain("receiptSecret", "password");
     }
 
+    // LL의 진행 중 상태는 미완료로 두고 다른 사용자 또는 남은 객체가 있는 완료 응답을 거부하는지 검증한다.
     @Test
     void pendingCleanupIsNotCompletedAndForeignUserOrMalformedResponseIsRejected() {
         // 준비
@@ -98,6 +102,8 @@ class AccountDeletionRemoteClientsTest {
 
         // 실행
         assertThat(client.delete("LL", operation)).isFalse();
+
+        // 같은 작업이라도 사용자 ID가 다르면 완료로 채택하지 않는다.
         response.set("{\"operationId\":\"" + operation.operationId()
                 + "\",\"userId\":43,\"status\":\"COMPLETED\",\"pendingObjects\":0}");
         assertThatThrownBy(() -> client.delete("LL", operation)).isInstanceOf(RuntimeException.class);
@@ -108,6 +114,7 @@ class AccountDeletionRemoteClientsTest {
         assertThatThrownBy(() -> client.delete("LL", operation)).isInstanceOf(RuntimeException.class);
     }
 
+    // 정해진 응답 크기와 중복 없는 JSON 키 계약을 어긴 응답이 각각 거부되는지 검증한다.
     @Test
     void oversizedAndDuplicateKeyResponsesAreRejected() {
         // 준비
@@ -116,6 +123,8 @@ class AccountDeletionRemoteClientsTest {
 
         // 실행
         assertThatThrownBy(() -> client.delete("CHAT", operation)).isInstanceOf(RuntimeException.class);
+
+        // 짧은 본문으로 크기 조건을 통과한 뒤 엄격한 중복 키 검사를 별도로 확인한다.
         response.set("{\"status\":\"PENDING\",\"status\":\"COMPLETED\"}");
 
         // 검증

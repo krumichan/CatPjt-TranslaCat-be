@@ -24,6 +24,7 @@ public class Base {
 
     @Column(nullable = false, updatable = false) @CreationTimestamp protected LocalDateTime createdAt;
 
+    /** 최초 영속화에 명시된 생성 주체가 없으면 현재 인증 주체를 사용하고, 조회 실패 시 SYSTEM으로 기록한다. */
     @PrePersist
     protected void prePersist() {
         if (this.createdBy == null) {

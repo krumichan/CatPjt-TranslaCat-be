@@ -28,11 +28,15 @@ class WordbookCursor {
         this.key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), HMAC);
     }
 
-    /** 기준 항목의 시간과 ID를 현재 계정 및 필터 범위의 커서로 변환한다. */
+    /** 기준 항목의 시간·ID를 계정과 필터에 묶은 URL 안전 커서로 반환한다. 위치와 범위를 인증하는 HMAC을 포함한다. */
     String encode(long ownerId, LanguagePair languages, PageAnchor anchor) {
         String position = anchor.createdAt() + "|" + anchor.id();
         byte[] data = position.getBytes(StandardCharsets.UTF_8);
-        return ENCODER.encodeToString(data) + "." + ENCODER.encodeToString(signature(ownerId, languages, data));
+
+        // 저장된 정렬 위치 바이트를 서명하고 위치와 서명을 각각 URL 안전 문자열로 인코딩한다.
+        return ENCODER.encodeToString(data)
+                + "."
+                + ENCODER.encodeToString(signature(ownerId, languages, data));
     }
 
     /** 다른 계정·필터의 커서, 변경된 서명, 잘못된 위치를 입력 오류로 반환한다. */
@@ -68,13 +72,14 @@ class WordbookCursor {
         }
     }
 
-    // 활동 계정과 필터가 달라지면 같은 위치 데이터도 다른 서명을 얻는다.
+    // 페이지 위치에 현재 계정·필터·목적 버전을 묶어 HMAC을 반환한다. 서명 모듈 실패는 서버 오류로 전달한다.
     private byte[] signature(long ownerId, LanguagePair languages, byte[] data) {
         String filter = languages == null ? "*" : languages.sourceLanguage() + ">" + languages.targetLanguage();
         String scope = "wordbook-cursor/v1|" + ownerId + "|" + filter + "|";
         try {
             Mac mac = Mac.getInstance(HMAC);
             mac.init(key);
+            // 위치를 처리하기 전에 목적과 계정·필터 접두사를 MAC에 넣어 범위를 고정한다.
             mac.update(scope.getBytes(StandardCharsets.UTF_8));
             return mac.doFinal(data);
         } catch (GeneralSecurityException unavailable) {

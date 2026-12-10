@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class AiServerClientNovelTest {
+    // 원격 배열에 문자열 대신 숫자가 들어오면 한 번의 HTTP 시도 뒤 오류로 처리하고 재시도 경로를 부르지 않는지 검증한다.
     @Test
     void legacyTranslationUsesOneAttemptAndStrictRuntimeTextTypes() {
         // 준비

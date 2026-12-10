@@ -37,6 +37,7 @@ class UserBlockApiServiceTest {
 
     @InjectMocks private UserBlockService userBlockService;
 
+    // 공개 ID의 대상이 내부 차단 관계로 저장되고 같은 대상의 공개 프로필이 응답에 쓰이는지 검증한다.
     @Test
     @DisplayName("publicId 기반 사용자 차단 API 서비스 테스트")
     void blockUserByPublicId() {
@@ -45,6 +46,7 @@ class UserBlockApiServiceTest {
         User blocked = createUser(2L, "blocked@example.com", "blocked", "TCAT-00000002");
         UserBlockRequestDto request = new UserBlockRequestDto("TCAT-00000002");
 
+        // 공개 번호 확인과 사용자 내부 ID의 저장 경계를 둘 다 실행하도록 결과를 각각 준비한다.
         when(userRepository.findByPublicId("TCAT-00000002")).thenReturn(Optional.of(blocked));
         when(userRepository.findById(1L)).thenReturn(Optional.of(blocker));
         when(userRepository.findById(2L)).thenReturn(Optional.of(blocked));
@@ -64,6 +66,7 @@ class UserBlockApiServiceTest {
         verify(friendService, never()).deleteFriend(anyLong(), anyLong());
     }
 
+    // 로그인 차단자의 활성 목록에 대상 사용자 ID와 공개 번호가 들어가는지 검증한다.
     @Test
     @DisplayName("차단 목록 조회 API 서비스 테스트")
     void getBlockedUsers() {
@@ -84,6 +87,7 @@ class UserBlockApiServiceTest {
         assertThat(responses.get(0).blockedUser().publicId()).isEqualTo("TCAT-00000002");
     }
 
+    // 같은 방향의 활성 차단을 찾아 삭제 시각을 기록하고 비활성 상태로 바꾸는지 검증한다.
     @Test
     @DisplayName("차단 해제 API 서비스 테스트")
     void unblockUser() {
@@ -115,6 +119,7 @@ class UserBlockApiServiceTest {
                 .satisfies(exception -> assertThat(exception.getErrorCode()).isEqualTo("BLOCKED_PUBLIC_ID_REQUIRED"));
     }
 
+    // 제출한 공개 ID에 대응하는 사용자가 없을 때 차단 생성을 중단하는지 검증한다.
     @Test
     @DisplayName("존재하지 않는 publicId는 차단할 수 없다")
     void failWhenBlockedUserDoesNotExist() {
@@ -133,6 +138,7 @@ class UserBlockApiServiceTest {
         return new UserSummaryProfileResponseDto(user.getId(), user.getPublicId(), user.getUsername(), null);
     }
 
+    // 공개 ID와 화면 이름을 지정한 모의 계정으로 만든 뒤 내부 사용자 번호를 설정한다.
     private User createUser(Long id, String email, String username, String publicId) {
         User user = User.createLocalUser(email, "password", username, Role.USER, publicId);
         user.setId(id);

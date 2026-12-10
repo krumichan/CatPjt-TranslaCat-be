@@ -31,10 +31,14 @@ public class SyosetuNovelSearchStrategy implements NovelSearchStrategy {
         return String.format(pattern, urlArgs);
     }
 
+    /**
+     * 지정한 소설가가 되자 검색 페이지에서 원문 결과와 페이지 이동 정보를 반환한다.
+     */
     @Override
     public NovelSearchContext scrape(String url) {
         String response = this.legacyApiClientFacade.get(url, String.class);
 
+        // HTML 수집이 끝난 뒤 검색 화면 전용 파서에 전달한다.
         Document document = Jsoup.parse(response);
 
         return this.syosetuParser.parseNovelSearch(document);

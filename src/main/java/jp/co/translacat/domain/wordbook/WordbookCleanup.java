@@ -36,7 +36,7 @@ class WordbookCleanup implements AccountDeletionDomainCleanup {
         store.hasCleanupSchema();
     }
 
-    /** {@inheritDoc} */
+    /** 탈퇴 접수 잠금을 얻은 계정의 항목·멱등 기록을 삭제한다. 아직 접수되지 않았으면 false로 재시도를 알린다. */
     @Override
     public boolean clean(AccountDeletionStore.Operation operation) {
         return Boolean.TRUE.equals(transactions.execute(status -> {
@@ -45,6 +45,7 @@ class WordbookCleanup implements AccountDeletionDomainCleanup {
                 return false;
             }
 
+            // 동일 계정 잠금을 획득한 뒤 양쪽 테이블의 설치 상태를 확인해 일부만 지우는 상황을 막는다.
             if (store.hasCleanupSchema()) {
                 store.deleteOwnedData(operation.userId());
             }

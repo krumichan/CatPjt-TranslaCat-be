@@ -38,6 +38,7 @@ class RecentViewLanguageTest {
     private User actor;
     private Platform platform;
 
+    // 시험 계정의 인증 문맥과 플랫폼 대역을 설정해 서버가 사용하는 소유 키로 최근 열람을 검증한다.
     @BeforeEach
     void prepare() {
         // 준비: 요청 body의 사용자가 아닌 현재 인증 사용자의 최근 기록만 갱신한다.
@@ -58,12 +59,14 @@ class RecentViewLanguageTest {
         SecurityContextHolder.clearContext();
     }
 
+    // 현재 principal 이메일의 사용자와 작품 플랫폼 정보를 모의 조회에 등록한다.
     private void configureSave() {
         when(users.findByEmail("recent@example.test")).thenReturn(actor);
         when(platforms.getPlatformByCode(PlatformCode.SYOSETU)).thenReturn(platform);
         when(platform.getId()).thenReturn(7L);
     }
 
+    // 기존 한국어 제목과 고정 방문 시각이 있는 작품 단위 열람 행을 만든다.
     private RecentView existing() {
         var view = RecentView.create(
                 actor, platform, RecentViewType.NOVEL, "n123aa", null, "原題", "原題の読み", "한국어 제목");
@@ -72,6 +75,7 @@ class RecentViewLanguageTest {
         return view;
     }
 
+    // 영어로 다시 방문해도 같은 소유자와 작품 행이 유지되고 한국어 제목에 영어 입력을 덮지 않는지 검증한다.
     @Test
     void englishVisitUpdatesTheSameOwnedBookAndCannotOverwriteItsKoreanTitle() throws Exception {
         // 준비
@@ -97,6 +101,7 @@ class RecentViewLanguageTest {
         verify(repository, never()).save(any());
     }
 
+    // 대상 언어가 생략된 이전 요청 형식은 한국어 제목과 방문 언어만 갱신하는지 검증한다.
     @Test
     void legacyKoreanRequestKeepsTheEnglishTitleAndRestoresLastVisitLanguage() throws Exception {
         // 준비: 영어 방문 뒤 기존 형식의 한국어 요청을 보낸다.
@@ -120,6 +125,7 @@ class RecentViewLanguageTest {
         verify(repository, never()).save(any());
     }
 
+    // 영어 첫 열람에 번역이 없으면 한국어 제목을 영어로 사용하지 않으며 응답에는 원제와 영어 방문 상태가 표시되는지 검증한다.
     @Test
     void firstEnglishVisitWithoutTranslationStoresRawTitleAndNeverRelabelsKorean() throws Exception {
         // 준비
@@ -139,6 +145,8 @@ class RecentViewLanguageTest {
         assertThat(saved.getValue().getTitle()).isEqualTo("原題");
         assertThat(saved.getValue().getTitleKo()).isNull();
         assertThat(saved.getValue().getTitleEn()).isNull();
+
+        // 저장 엔티티의 제목 보존을 확인한 뒤 API DTO로 변환해 응답의 언어 계약도 대조한다.
         when(platform.getCode()).thenReturn(PlatformCode.SYOSETU);
         var response = RecentViewResponseDto.of(saved.getValue());
         assertThat(response.getTargetLanguage()).isEqualTo("en");
@@ -147,6 +155,7 @@ class RecentViewLanguageTest {
         assertThat(response.getTitle().getKo()).isNull();
     }
 
+    // 원제만 새로 온 요청과 한국어 재방문이 저장된 영어 제목을 지우지 않는지 검증한다.
     @Test
     void rawReaderVisitDoesNotEraseAnExistingEnglishTitleAndKoreanCannotOverwriteIt() {
         // 준비
@@ -167,6 +176,7 @@ class RecentViewLanguageTest {
         assertThat(view.getTargetLanguage()).isEqualTo("ko");
     }
 
+    // 지원하지 않는 언어를 받으면 열람 행의 제목이나 기존 열람 시각을 변경하기 전에 예외를 던지는지 검증한다.
     @Test
     void invalidTargetCannotChangeExistingTitlesOrVisitTime() {
         // 준비
@@ -181,6 +191,7 @@ class RecentViewLanguageTest {
         assertThat(view.getViewedAt()).isEqualTo(viewedAt);
     }
 
+    // 다른 계정이 소유한 열람 행의 ID를 제출해도 실제 저장소 삭제 호출 전에 거부되는지 검증한다.
     @Test
     void aDifferentUsersRecentViewCannotBeDeleted() {
         // 준비

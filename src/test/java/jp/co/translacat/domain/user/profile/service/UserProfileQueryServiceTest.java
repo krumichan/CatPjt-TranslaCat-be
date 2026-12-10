@@ -31,6 +31,7 @@ class UserProfileQueryServiceTest {
 
     @InjectMocks private UserProfileQueryService userProfileQueryService;
 
+    // 이미 존재하는 프로필에서 사용자의 공개 ID·닉네임·공개 이미지 주소를 읽는지 검증한다.
     @Test
     @DisplayName("사용자 요약 프로필 조회 테스트")
     void getSummaryByUser() {
@@ -53,6 +54,7 @@ class UserProfileQueryServiceTest {
         assertThat(response.profileImageUrl()).isNull();
     }
 
+    // 조회 전용 요청에 저장 프로필이 없어도 기본 공개 요약을 보여주며 저장 호출은 생략하는지 검증한다.
     @Test
     @DisplayName("프로필이 없으면 저장 없이 기본 요약 프로필을 반환한다")
     void getSummaryByUserWithoutProfile() {
@@ -73,6 +75,7 @@ class UserProfileQueryServiceTest {
         verify(userProfileRepository, never()).save(any(UserProfile.class));
     }
 
+    // 내부 ID의 사용자로부터 공개 ID가 포함된 요약 응답으로 변환하는지 검증한다.
     @Test
     @DisplayName("userId 기반 사용자 요약 프로필 조회 테스트")
     void getSummaryByUserId() {
@@ -92,6 +95,7 @@ class UserProfileQueryServiceTest {
         assertThat(response.profileImageUrl()).isNull();
     }
 
+    // 공개 ID로 사용자를 찾고 내부 ID와 프로필 이미지 주소가 기대대로 전달되는지 검증한다.
     @Test
     @DisplayName("publicId 기반 사용자 요약 프로필 조회 테스트")
     void getSummaryByPublicId() {
@@ -123,6 +127,7 @@ class UserProfileQueryServiceTest {
                 .satisfies(exception -> assertThat(exception.getErrorCode()).isEqualTo("PUBLIC_ID_NOT_FOUND"));
     }
 
+    // 지정된 내부·공개 ID와 표시 이름을 가진 모의 계정을 만든다.
     private User createUser(Long id, String email, String username, String publicId) {
         User user = User.createLocalUser(email, "password", username, Role.USER, publicId);
 

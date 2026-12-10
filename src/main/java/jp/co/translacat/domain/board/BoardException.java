@@ -54,6 +54,7 @@ final class BoardException extends RuntimeException {
             return handle(BoardException.invalid());
         }
 
+        /** 시도량 제한 상태와 오류 코드를 기존 봉투로 돌려준다. 대기 시간이 있으면 Retry-After를 붙인다. */
         @ExceptionHandler(AuthException.class)
         ResponseEntity<ResponseDto<ErrorDto>> throttled(AuthException error) {
             // 비밀번호 대입 제한을 전역 500 처리기에 넘기지 않고 재시도 시간을 반환한다.

@@ -60,6 +60,20 @@ public class RecentView {
         return create(user, platform, recentViewType, novelId, episodeId, title, titleJa, titleKo, null, "ko");
     }
 
+    /**
+     * 새 열람 행을 사용자와 플랫폼·작품에 묶고 방문한 대상 언어의 번역 제목을 저장한다.
+     * @param user 열람 기록을 소유할 사용자
+     * @param platform 작품 플랫폼
+     * @param recentViewType 열람 항목 종류
+     * @param novelId 작품 ID
+     * @param episodeId 회차 ID 또는 작품 단위 조회의 null
+     * @param title 기본 표시 제목
+     * @param titleJa 일본어 제목
+     * @param titleKo 한국어 제목
+     * @param titleEn 영어 제목
+     * @param targetLanguage 현재 대상 번역 언어
+     * @return 호출자가 저장할 열람 행
+     */
     public static RecentView create(User user, Platform platform, RecentViewType recentViewType, String novelId,
             String episodeId, String title, String titleJa, String titleKo, String titleEn, String targetLanguage) {
         String target = jp.co.translacat.novel.domain.NovelTargetLanguage.normalize(targetLanguage);
@@ -82,6 +96,14 @@ public class RecentView {
         update(title, titleJa, titleKo, null, "ko");
     }
 
+    /**
+     * 알려진 제목을 보존하면서 최신 번역 제목과 방문 언어·시각을 갱신한다.
+     * @param title 기본 표시 제목
+     * @param titleJa 새 일본어 제목
+     * @param titleKo 새 한국어 제목
+     * @param titleEn 새 영어 제목
+     * @param targetLanguage 이번 열람의 번역 대상 언어
+     */
     public void update(String title, String titleJa, String titleKo, String titleEn, String targetLanguage) {
         String target = jp.co.translacat.novel.domain.NovelTargetLanguage.normalize(targetLanguage);
         // 같은 책의 기존 최근 기록을 갱신하되 다른 언어의 제목은 유지한다.
@@ -90,6 +112,8 @@ public class RecentView {
             this.title = title;
         if (hasTitle(titleJa))
             this.titleJa = titleJa;
+
+        // 원문 필드를 반영한 뒤 현재 언어의 번역 제목만 검사해 다른 언어의 저장 값을 보존한다.
         if ("en".equals(target)) {
             if (hasTitle(titleEn))
                 this.titleEn = titleEn;
@@ -97,6 +121,8 @@ public class RecentView {
             // 원문만 가진 한국어 reader 재진입도 이미 알려진 번역 제목을 지우지 않는다.
             this.titleKo = titleKo;
         }
+
+        // 제목의 유무와 관계없이 마지막 방문 언어와 시각은 갱신한다.
         this.targetLanguage = target;
         this.viewedAt = LocalDateTime.now();
     }

@@ -35,6 +35,7 @@ class UserProfileControllerTest {
     private MockMvc mockMvc;
     private ObjectMapper objectMapper;
 
+    // 외부 서버 없이 실제 컨트롤러의 파라미터 바인딩과 인증 principal 해석을 시험할 MockMvc를 준비한다.
     @BeforeEach
     void setUp() {
         userProfileService = mock(UserProfileService.class);
@@ -51,6 +52,7 @@ class UserProfileControllerTest {
         SecurityContextHolder.clearContext();
     }
 
+    // 인증된 사용자의 내 프로필 조회가 공개 ID·닉네임·소개를 반환하는지 검증한다.
     @Test
     @DisplayName("내 프로필 조회 API 테스트")
     void getMyProfile() throws Exception {
@@ -73,6 +75,7 @@ class UserProfileControllerTest {
         verify(userProfileService).getMyProfile(loginUserId);
     }
 
+    // 텍스트 갱신 JSON과 인증 사용자 ID가 서비스에 전달되며 변경 후 닉네임과 소개가 응답되는지 검증한다.
     @Test
     @DisplayName("내 프로필 텍스트 수정 API 테스트")
     void updateMyProfile() throws Exception {
@@ -88,6 +91,7 @@ class UserProfileControllerTest {
         when(userProfileService.updateMyProfile(eq(loginUserId), any(UserProfileUpdateRequestDto.class)))
                 .thenReturn(response);
 
+        // 인증 상태를 먼저 설정하고 수정할 정보만 JSON으로 보내 사용자 ID가 본문에서 오지 않는지 확인한다.
         mockMvc.perform(patch("/api/v1/users/me/profile")
                                 .contentType("application/json")
                                 .content(objectMapper.writeValueAsString(request)))
@@ -111,6 +115,7 @@ class UserProfileControllerTest {
         verify(userProfileService, never()).getMyProfile(anyLong());
     }
 
+    // 인증 주체가 없으면 프로필 갱신 요청 본문이 있어도 서비스 호출 전에 거부하는지 검증한다.
     @Test
     @DisplayName("로그인하지 않은 사용자는 내 프로필을 수정할 수 없다")
     void failToUpdateMyProfileWhenUnauthenticated() {
@@ -123,6 +128,7 @@ class UserProfileControllerTest {
         verify(userProfileService, never()).updateMyProfile(anyLong(), any(UserProfileUpdateRequestDto.class));
     }
 
+    // 지정한 내부 사용자 ID의 principal을 현재 테스트 요청에서 읽을 수 있게 인증 문맥에 넣는다.
     private void setAuthentication(Long userId) {
         User user = User.createLocalUser("test@example.com", "password", "testUser", Role.USER, "TCAT-00000001");
 

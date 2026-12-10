@@ -30,6 +30,12 @@ public class UserBlockService {
     private final FriendService friendService;
     private final UserProfileQueryService userProfileQueryService;
 
+    /**
+     * 차단할 공개 사용자를 찾아 로그인 사용자의 차단 관계를 적용하고 대상의 공개 프로필과 상태를 반환한다.
+     * @param blockerUserId 인증된 차단 요청자의 사용자 ID
+     * @param request 대상 공개 ID가 포함된 요청
+     * @return 적용한 차단 상태
+     */
     @Transactional
     public UserBlockResponseDto blockUser(Long blockerUserId, UserBlockRequestDto request) {
         validateBlockRequest(request);
@@ -47,11 +53,18 @@ public class UserBlockService {
                 .toList();
     }
 
+    /**
+     * 두 활성 사용자 간에 지정된 방향으로 차단을 적용하고 기존 친구 관계를 정리한다.
+     * @param blockerUserId 차단한 사용자 ID
+     * @param blockedUserId 차단된 사용자 ID
+     * @return 생성 또는 복원한 차단 행
+     */
     @Transactional
     public UserBlock blockUser(Long blockerUserId, Long blockedUserId) {
         User blockerUser = getUser(blockerUserId);
         User blockedUser = getUser(blockedUserId);
 
+        // 최신 활성 사용자를 읽은 뒤 현재 방향의 차단 관계가 있으면 복원 가능한지 확인한다.
         UserBlock userBlock =
                 userBlockRepository.findByBlockerAndBlocked(blockerUserId, blockedUserId)
                         .map(this::restoreOrThrowIfActive)
@@ -112,6 +125,7 @@ public class UserBlockService {
         }
     }
 
+    // 활성 차단이 이미 있으면 오류를 던지고 이전에 해제한 차단만 복원한다.
     private UserBlock restoreOrThrowIfActive(UserBlock userBlock) {
         if (userBlock.isActive()) {
             throw new BusinessException("이미 차단한 사용자입니다.", "USER_BLOCK_ALREADY_EXISTS");

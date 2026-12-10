@@ -27,6 +27,7 @@ class SecurityCorsConfigurationTest {
     private static final String FRONTEND = "https://fe.fixture.invalid";
     private static final String NATIVE = "https://native.fixture.invalid";
 
+    // prod의 선택 origin 목록을 주지 않으면 기존 프런트만 허용되고 별도 네이티브 origin은 403인지 검증한다.
     @Test
     void unsetOverridePreservesTheExistingFrontendAndRejectsNativeOrigin() throws Exception {
         // 준비: 실제 prod properties를 읽되 호스트 환경과 외부 서비스는 사용하지 않는다.
@@ -58,6 +59,7 @@ class SecurityCorsConfigurationTest {
         assertRejected(source, origin);
     }
 
+    // 합성 IPv4 HTTPS origin이 정확히 일치할 때만 허용되고 포트가 다른 요청은 거절되는지 검증한다.
     @Test
     void canonicalNativeIpv4OriginIsAllowedButADifferentPortIsRejected() throws Exception {
         // 준비: 실제 기기와 같은 IP origin 형태를 합성 문서용 주소로 검사한다.
@@ -69,6 +71,7 @@ class SecurityCorsConfigurationTest {
         assertRejected(source, nativeIp + ":8443");
     }
 
+    // 등록하지 않은 OPTIONS 요청이 CORS 허용 헤더 없이 403으로 종료되며 downstream MVC에 도달하지 않는지 검증한다.
     @Test
     void unregisteredPreflightReturns403WithoutCorsHeadersOrDownstreamExecution() throws Exception {
         // 준비: 미등록 브라우저의 preflight를 실제 보안 CORS source에 전달한다.
@@ -89,6 +92,7 @@ class SecurityCorsConfigurationTest {
         assertThat(chained).isFalse();
     }
 
+    // 허용된 OPTIONS 요청은 정확한 origin과 credentials·Authorization 허용을 반환하고 downstream에는 도달하지 않는지 검증한다.
     @Test
     void permittedPreflightKeepsCredentialAndAuthorizationHeaderSupport() throws Exception {
         // 준비: 실제 source를 사용하는 OPTIONS 요청은 HTTP API의 기존 헤더 계약을 유지한다.
@@ -110,6 +114,7 @@ class SecurityCorsConfigurationTest {
         assertThat(chained).isFalse();
     }
 
+    // Origin 헤더가 없으면 허용 목록과 무관하게 현재 HTTP 체인을 계속 타고 CORS 헤더가 붙지 않는지 검증한다.
     @Test
     void requestsWithoutOriginKeepExistingNonBrowserBehavior() throws Exception {
         // 준비
@@ -127,6 +132,7 @@ class SecurityCorsConfigurationTest {
         assertThat(chained).isTrue();
     }
 
+    // 실제 prod property 파일의 CORS 값만 합성 환경으로 해석한 뒤 보안 설정에서 CORS 소스를 구성한다.
     private static CorsConfigurationSource productionSource(String override) throws Exception {
         // 준비: 시스템 환경을 제거해 실제 비밀값 없이 prod fallback/override placeholder를 해석한다.
         StandardEnvironment environment = new StandardEnvironment();
@@ -136,6 +142,8 @@ class SecurityCorsConfigurationTest {
         if (override != null)
             values.put("CORS_ALLOWED_ORIGINS", override);
         environment.getPropertySources().addFirst(new MapPropertySource("synthetic-env", values));
+
+        // 호스트 속성을 지우고 합성 값을 최우선으로 넣은 다음 운영 기본값을 읽어 fallback을 재현한다.
         new PropertiesPropertySourceLoader()
                 .load("prod", new ClassPathResource("application-prod.properties"))
                 .forEach(environment.getPropertySources()::addLast);
@@ -147,6 +155,7 @@ class SecurityCorsConfigurationTest {
         return security.corsConfigurationSource();
     }
 
+    // 지정 메서드·경로와 선택적 Origin으로 합성 HTTPS 요청을 만든다. null이면 Origin을 추가하지 않는다.
     private static MockHttpServletRequest request(String method, String path, String origin) {
         MockHttpServletRequest request = new MockHttpServletRequest(method, path);
         request.setScheme("https");
@@ -158,6 +167,7 @@ class SecurityCorsConfigurationTest {
         return request;
     }
 
+    // 같은 origin으로 WS handshake와 HTTP 요청을 모두 보내 허용 헤더를 확인하고 downstream 진입까지 검증한다.
     private static void assertAccepted(CorsConfigurationSource source, String origin) throws Exception {
         // 준비: WS handshake와 HTTP API에 동일한 origin 정책을 적용한다.
         for (String path : new String[] {"/ws/chat", "/api/v1/chat/rooms"}) {
@@ -176,6 +186,7 @@ class SecurityCorsConfigurationTest {
         }
     }
 
+    // 미등록 origin의 WS 요청이 403이며 허용 헤더 없이 종료되고 downstream은 실행되지 않는지 확인한다.
     private static void assertRejected(CorsConfigurationSource source, String origin) throws Exception {
         // 준비
         MockHttpServletResponse response = new MockHttpServletResponse();

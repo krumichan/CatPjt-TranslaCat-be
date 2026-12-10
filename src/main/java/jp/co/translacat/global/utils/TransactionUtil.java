@@ -17,7 +17,9 @@ public class TransactionUtil {
         registerSync(TransactionSynchronization.STATUS_COMMITTED, runnable);
     }
 
+    // 활성 트랜잭션이 있으면 완료 후 상태가 일치할 때 실행한다. 트랜잭션 밖에서 부르면 즉시 실행한다.
     private static void registerSync(Integer targetStatus, Runnable runnable) {
+        // 호출 시점의 트랜잭션에 콜백을 묶어 상위 쓰기가 완료될 때까지 후속 처리를 미룬다.
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override

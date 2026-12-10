@@ -15,6 +15,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class SupportMigrationTest {
+    // 격리 H2에서 기존 사용자·공지 데이터를 보존하며 실제 고객센터 SQL을 재실행할 수 있는지 확인하고 결과 테이블을 JPA 선언과 비교한다.
     @Test
     void additiveSqlPreservesUsersAndMatchesJpaMappings() throws Exception {
         // 준비: 격리 H2의 사용자 기준에는 고객센터와 무관한 현행 공통 계정 상태 컬럼도 포함한다.

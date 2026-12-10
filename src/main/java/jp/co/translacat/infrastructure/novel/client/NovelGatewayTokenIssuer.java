@@ -26,10 +26,17 @@ public final class NovelGatewayTokenIssuer {
         }
     }
 
+    /**
+     * 이미 검증된 관리자 계정의 소설 작업에만 사용할 단기 위임 토큰을 발급한다.
+     * @param actorId 공개 Core 인증에서 확인한 관리자 ID
+     * @return 내부 소설 서비스에 전달할 토큰
+     * @throws NovelGatewayException 계정 ID가 양수가 아니면 404
+     */
     public String issue(long actorId) {
         if (actorId < 1)
             throw new NovelGatewayException(404, "NOVEL_NOT_FOUND", false);
-        // 사용자 JWT/LL/CHAT 키를 재사용하지 않고, 검증한 관리자 주체만 짧게 위임한다.
+
+        // 유효한 계정 ID를 확인한 뒤 한 시각에서 발급·만료 값을 계산하고 소설 서비스 전용 키로 서명한다.
         var now = clock.instant();
         return Jwts.builder()
                 .issuer("translacat-be")

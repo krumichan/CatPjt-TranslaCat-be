@@ -33,6 +33,7 @@ class FriendApiServiceTest {
 
     @InjectMocks private FriendService friendService;
 
+    // 낮은 쪽 ID로 로그인한 친구 조회에서 상대의 공개 ID와 닉네임이 반환되는지 검증한다.
     @Test
     @DisplayName("친구 목록 조회 테스트")
     void getFriends() {
@@ -56,6 +57,7 @@ class FriendApiServiceTest {
         assertThat(responses.get(0).friend().nickname()).isEqualTo("user2");
     }
 
+    // 로그인 사용자 ID가 관계의 높은 쪽에 저장돼도 낮은 쪽 상대의 공개 프로필을 반환하는지 검증한다.
     @Test
     @DisplayName("친구 목록 조회 시 user_low/user_high 순서와 관계없이 상대 사용자를 반환한다")
     void getFriendsWhenLoginUserIsUserHigh() {
@@ -64,6 +66,7 @@ class FriendApiServiceTest {
         User loginUser = createUser(2L, "user2@example.com", "user2", "TCAT-00000002");
         Friend friend = Friend.create(loginUser, friendUser);
 
+        // 높은 쪽 사용자로 조회하고 상대인 낮은 쪽 사용자의 프로필만 대역으로 제공한다.
         when(friendRepository.findActiveFriendsByUserId(2L)).thenReturn(List.of(friend));
         when(userProfileQueryService.getSummaryByUser(friendUser))
                 .thenReturn(new UserSummaryProfileResponseDto(
@@ -78,6 +81,7 @@ class FriendApiServiceTest {
         assertThat(responses.get(0).friend().publicId()).isEqualTo("TCAT-00000001");
     }
 
+    // API 서비스의 친구 해제가 활성 관계를 찾아 삭제 시각을 설정하는지 검증한다.
     @Test
     @DisplayName("친구 삭제 테스트")
     void deleteFriend() {
@@ -109,6 +113,7 @@ class FriendApiServiceTest {
                 .satisfies(exception -> assertThat(exception.getErrorCode()).isEqualTo("FRIEND_NOT_FOUND"));
     }
 
+    // 공개 ID와 화면 이름을 지정한 모의 계정으로 만든 뒤 내부 사용자 번호를 설정한다.
     private User createUser(Long id, String email, String username, String publicId) {
         User user = User.createLocalUser(email, "password", username, Role.USER, publicId);
         user.setId(id);

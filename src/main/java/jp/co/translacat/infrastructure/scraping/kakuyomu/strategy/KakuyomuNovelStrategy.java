@@ -25,9 +25,14 @@ public class KakuyomuNovelStrategy implements NovelStrategy {
         return KakuyomuUrls.requirePublic(String.format(pattern, urlArgs)).toString();
     }
 
+    /**
+     * 검증한 카쿠요무 작품 주소에서 메타데이터와 목차를 원래 작품 ID에 연결해 반환한다.
+     */
     @Override
     public NovelDetailContext scrape(String url) {
         String sourceUrl = KakuyomuUrls.requirePublic(url).toString();
+
+        // 허용 주소를 확인한 뒤 HTML을 읽고 요청 주소의 작품 ID를 문서 검증에 전달한다.
         String response = legacyApiClientFacade.get(sourceUrl, String.class);
         return kakuyomuParser.parseNovelDetail(Jsoup.parse(response, sourceUrl), KakuyomuUrls.workId(sourceUrl));
     }

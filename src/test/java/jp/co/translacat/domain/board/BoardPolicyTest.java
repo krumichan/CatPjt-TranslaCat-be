@@ -38,12 +38,13 @@ class BoardPolicyTest {
         }
     }
 
+    // 허용 최대 관리자 첨부가 10,000개 이하의 유효 크기 파트로 나뉘며 최대값 바로 위를 거절하는지 검증한다.
     @Test
     void partitioningSupportsTheR2MaximumInAtMostTenThousandParts() {
         // 준비
         long bytes = (5L << 40) - (5L << 30);
 
-        // 실행
+        // 서비스의 파트 크기로 실제 조각 개수를 다시 계산한 뒤 상한과 조각 규칙을 함께 검사한다.
         long perPart = BoardAttachments.partBytes(Board.ADMIN, bytes);
         long count = (bytes + perPart - 1) / perPart;
 
@@ -53,6 +54,7 @@ class BoardPolicyTest {
         assertThatThrownBy(() -> BoardAttachments.partBytes(Board.ADMIN, bytes + 1)).isInstanceOf(BoardException.class);
     }
 
+    // 잠긴 글에서 본문·제목·작성자·집계·첨부를 숨기며 번역기와 첨부 서명 서비스에 접근하지 않는지 검증한다.
     @Test
     void lockedPostNeverReturnsRawContentOrStartsTranslationOrDownload() {
         // 준비
@@ -77,6 +79,7 @@ class BoardPolicyTest {
         verifyNoInteractions(translation, attachments);
     }
 
+    // 잠긴 글의 열람·투표 요청은 열람 경계에서 종료돼 게시글 집계 저장소를 호출하지 않는지 검증한다.
     @Test
     void lockedPostRejectsViewsAndVotesBeforeWriting() {
         // 준비: 비밀번호를 입력하지 않은 세션이 게시글 조회와 투표를 시도한다.
@@ -93,6 +96,7 @@ class BoardPolicyTest {
         verifyNoInteractions(postRepository);
     }
 
+    // 작성자가 자신의 글을 열람하면 기존 누적 조회수만 반환하고 기록 저장소에 쓰지 않는지 검증한다.
     @Test
     void authorViewsDoNotIncreaseTheCount() {
         // 준비: 자신의 게시글을 열람한다.
@@ -101,7 +105,7 @@ class BoardPolicyTest {
         when(repository.post(DEFAULT_MEMBER, post.id(), true)).thenReturn(post);
         when(repository.post(DEFAULT_MEMBER, post.id(), false)).thenReturn(post);
 
-        // 실행
+        // 작성자와 요청 계정이 같은 상태로 일반 열람 진입점을 호출한다.
         long views = service.recordView(DEFAULT_MEMBER, reader, post.id());
 
         // 검증: 현재 조회수를 그대로 반환한다.
@@ -109,6 +113,7 @@ class BoardPolicyTest {
         verifyNoInteractions(postRepository);
     }
 
+    // 관리자 유형에 새 카테고리를 만들려 하면 게시판 저장소를 부르기 전에 입력 오류가 발생하는지 검증한다.
     @Test
     void adminGroupDoesNotAcceptNewCategories() {
         // 준비: 관리자만 쓸 수 있는 게시판 개설 경로가 호출된다고 가정한다.
@@ -121,6 +126,7 @@ class BoardPolicyTest {
         verifyNoInteractions(forums);
     }
 
+    // 인기 정렬이 요청한 관리자 게시판과 서버 페이지 범위를 저장소에 전달하며 다른 게시판을 함께 검색하지 않는지 검증한다.
     @Test
     void popularOrderUsesTheRequestedAdminForum() {
         // 준비: 권한을 확인한 관리자가 관리자 게시판의 인기글을 요청한다.
@@ -138,9 +144,10 @@ class BoardPolicyTest {
         verifyNoMoreInteractions(repository);
     }
 
+    // 하위 댓글 비밀번호를 직접 보내도 잠긴 상위 댓글을 건너뛸 수 없고 잠금 해제 기록을 생성하지 않는지 검증한다.
     @Test
     void lockedParentPreventsDirectReplyUnlock() {
-        // 준비
+        // 공개 루트 아래 잠긴 부모와 그 답글을 연결해 하위 항목만 지정하는 요청을 구성한다.
         var reader = new BoardAccess.Reader(7, "login");
         var post = row(null, null, null);
         var parent = row(post.id(), post.id(), "hash-a");
@@ -157,6 +164,7 @@ class BoardPolicyTest {
         verify(access, never()).unlock(any(), any(), any());
     }
 
+    // 익명 게시판에서 열람이 가능한 글이어도 작성자 이름은 응답에서 가려지는지 검증한다.
     @Test
     void anonymousContentDoesNotReturnTheAuthorsName() {
         // 준비

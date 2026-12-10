@@ -24,6 +24,12 @@ public class FriendController {
         return ResponseUtil.ok(friendService.getFriends(loginUserId));
     }
 
+    /**
+     * 현재 로그인 사용자의 친구 관계를 지정한 사용자 ID로 찾아 제거한다.
+     * @param userPrincipal 인증된 호출자
+     * @param friendUserId 관계를 해제할 상대 사용자 ID
+     * @return 친구 관계 해제가 처리된 경우 true를 담은 응답
+     */
     @DeleteMapping("/{friendUserId}")
     public ResponseDto<Boolean> deleteFriend(
             @AuthenticationPrincipal UserPrincipal userPrincipal, @PathVariable Long friendUserId) {

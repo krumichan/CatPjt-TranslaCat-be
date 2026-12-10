@@ -18,9 +18,11 @@ public class PageableDto {
         this.pageRequest = PageRequest.of(0, Integer.MAX_VALUE);
     }
 
+    /** null이 아닌 조회 옵션을 저장하고 1부터 시작하는 API 페이지를 0 기반 PageRequest로 변환한다. */
     public void setPagination(Pagination pagination) {
         this.pagination = pagination;
 
+        // 페이지 기능을 끈 요청은 같은 정렬로 전체 행 조회에 해당하는 크기를 사용한다.
         if (pagination.isPagingYn()) {
             int pageIndex = Math.max(0, pagination.getPage() - 1);
             this.pageRequest =

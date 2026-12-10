@@ -25,6 +25,7 @@ public class SupportNoticeDismissal extends Base {
     @JoinColumn(name = "notice_id", nullable = false)
     private SupportNotice notice;
 
+    /** 특정 계정이 지정 공지를 숨긴다는 연결을 만든다. DB의 계정·공지 조합 키로 멱등성을 유지한다. */
     public static SupportNoticeDismissal create(User user, SupportNotice notice) {
         SupportNoticeDismissal dismissal = new SupportNoticeDismissal();
         dismissal.user = user;

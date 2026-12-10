@@ -28,20 +28,15 @@ public class WebClientConfig {
     @Value("${web-client.timeout.connect.milli:10000}") private Integer connectTimeoutMilli;
 
     /**
-     * WebClient Bean 생성
-     * <p>
-     * WebClient.Builder를 이용하여 WebClient 인스턴스를 생성합니다.
-     * 아래 옵션을 설정합니다:
-     * 1. Reactor Netty HttpClient 사용
-     * 2. 응답 대기 시간(response timeout) 5초
-     * 3. 연결 시간(connect timeout) 3초
-     * 4. 기본 Content-Type 헤더를 application/json으로 설정
+     * Reactor Netty의 연결·응답 제한과 기본 JSON 헤더를 쓰는 공용 HTTP 클라이언트를 등록한다.
+     * 연결 제한은 기본 10초이며 응답 제한과 소켓 읽기·쓰기 제한은 설정된 응답 시간(기본 60초)을 사용한다.
      *
-     * @param builder Spring에서 주입되는 WebClient.Builder
-     * @return 구성된 WebClient Bean
+     * @param builder Spring이 제공하는 HTTP 클라이언트 빌더
+     * @return 공용 연결 설정과 기본 Content-Type을 적용한 WebClient
      */
     @Bean
     public WebClient webClient(WebClient.Builder builder) {
+        // Netty 채널이 연결된 시점에 읽기·쓰기 제한을 설정한다.
         HttpClient httpClient =
                 HttpClient.create()
                         .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, connectTimeoutMilli)
@@ -51,6 +46,7 @@ public class WebClientConfig {
                                         .addHandlerLast(
                                                 new WriteTimeoutHandler(responseTimeoutSeconds, TimeUnit.SECONDS)));
 
+        // 시간 제한을 적용한 전송 계층을 연결한 뒤 호출의 기본 헤더를 설정한다.
         return builder.clientConnector(new ReactorClientHttpConnector(httpClient))
                 .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .build();

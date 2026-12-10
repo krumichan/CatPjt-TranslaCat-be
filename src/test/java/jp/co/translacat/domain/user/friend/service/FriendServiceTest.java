@@ -28,6 +28,7 @@ class FriendServiceTest {
 
     @InjectMocks private FriendService friendService;
 
+    // 활성 사용자 ID 두 개에 기존 관계가 없으면 정규화된 새 관계를 저장하는지 검증한다.
     @Test
     @DisplayName("친구 관계 생성 테스트")
     void createFriend() {
@@ -51,6 +52,7 @@ class FriendServiceTest {
         verify(friendRepository).save(any(Friend.class));
     }
 
+    // 기존 활성 관계에서 같은 사용자를 다시 추가해도 새 친구 행을 저장하지 않는지 검증한다.
     @Test
     @DisplayName("중복 친구 관계 생성 방지 테스트")
     void failWhenFriendAlreadyExists() {
@@ -69,6 +71,7 @@ class FriendServiceTest {
         verify(friendRepository, never()).save(any(Friend.class));
     }
 
+    // 이전에 논리 삭제한 행을 새로 삽입하지 않고 활성 상태로 복원하는지 검증한다.
     @Test
     @DisplayName("soft delete된 친구 관계는 재생성 시 복구된다")
     void restoreSoftDeletedFriend() {
@@ -78,6 +81,7 @@ class FriendServiceTest {
         Friend deletedFriend = Friend.create(user1, user2);
         deletedFriend.softDelete();
 
+        // 논리 삭제된 행을 기존 관계로 조회하게 해 생성 경로와 복구 경로를 분리한다.
         when(friendRepository.findByUserIds(1L, 2L)).thenReturn(Optional.of(deletedFriend));
 
         // when
@@ -91,6 +95,7 @@ class FriendServiceTest {
         verify(friendRepository, never()).save(any(Friend.class));
     }
 
+    // 활성 친구는 참으로 분류하며 같은 사용자 또는 누락 ID를 친구 관계로 간주하지 않는지 검증한다.
     @Test
     @DisplayName("친구 여부 확인 테스트")
     void areFriends() {
@@ -103,6 +108,7 @@ class FriendServiceTest {
         assertThat(friendService.areFriends(null, 2L)).isFalse();
     }
 
+    // 현재 활성 친구 행을 조회해 물리 삭제 대신 비활성 상태와 시각을 기록하는지 검증한다.
     @Test
     @DisplayName("친구 삭제 테스트")
     void deleteFriend() {
@@ -122,6 +128,7 @@ class FriendServiceTest {
         assertThat(friend.getDeletedAt()).isNotNull();
     }
 
+    // 삭제할 활성 관계가 없는 경우 공개 친구 조회 실패를 반환하는지 검증한다.
     @Test
     @DisplayName("존재하지 않는 친구 관계 삭제 실패 테스트")
     void failWhenFriendDoesNotExist() {
@@ -134,6 +141,7 @@ class FriendServiceTest {
                 .satisfies(exception -> assertThat(exception.getErrorCode()).isEqualTo("FRIEND_NOT_FOUND"));
     }
 
+    // 특정 사용자 기준의 조회 결과에 저장소가 돌려준 활성 관계와 양쪽 사용자가 남는지 검증한다.
     @Test
     @DisplayName("사용자별 친구 관계 목록 조회 테스트")
     void getActiveFriendsByUserId() {
@@ -153,6 +161,7 @@ class FriendServiceTest {
         assertThat(friends.get(0).containsUser(2L)).isTrue();
     }
 
+    // 모의 저장소가 돌려줄 사용자에 시험용 내부 ID와 공개 ID를 설정한다.
     private User createUser(Long id, String email, String username, String publicId) {
         User user = User.createLocalUser(email, "password", username, Role.USER, publicId);
         user.setId(id);

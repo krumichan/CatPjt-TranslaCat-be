@@ -26,7 +26,9 @@ public class GoogleProxy {
         return doRequest(uri, responseType);
     }
 
+    // 대상 URI를 프록시의 url 쿼리로 전달하고 지정 응답 타입으로 읽는다. 빈 응답·너무 짧은 문자열은 기존 재시도 후 실패를 전달한다.
     private <T> T doRequest(String uri, Class<T> responseType) {
+        // 프록시 기준 URI에 대상 주소를 값으로 추가한 뒤 그 주소로만 요청한다.
         String finalUri =
                 UriComponentsBuilder.fromUri(URI.create(googleProxyUrl)).queryParam("url", uri).build().toUriString();
 
@@ -46,6 +48,7 @@ public class GoogleProxy {
                 //                        resp -> Mono.error(new RuntimeException("HTTP " + resp.statusCode()))
                 //                )
                 //                .bodyToMono(responseType)
+                // 디코딩 후 비어 있거나 문자열 길이 기준을 못 맞춘 응답도 재시도 대상으로 보낸다.
                 .switchIfEmpty(Mono.error(new RuntimeException("empty body")))
                 .flatMap(r -> {
                     if (r instanceof String s && s.length() < 500) {

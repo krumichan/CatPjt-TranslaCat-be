@@ -60,9 +60,16 @@ public class User extends BaseAuditable {
         return "ACTIVE".equals(accountState);
     }
 
+    /**
+     * 접수 트랜잭션에서 쓰기가 잠긴 사용자를 탈퇴 대기 상태로 전환하고 이 엔티티의 로그인·개인 정보를 제거한다.
+     * @param now 탈퇴 접수가 시작된 시각
+     */
     public void requestDeletion(Instant now) {
+        // 호출자가 세션과 데이터를 정리하기 전에 계정 상태를 먼저 비활성으로 바꾼다.
         this.accountState = "DELETION_PENDING";
         this.deletionRequestedAt = now;
+
+        // 기존 참조가 유지되도록 엔티티를 보존하되 인증과 프로필에 쓰인 개인 값을 비운다.
         this.email = "deleted-" + id + "@deleted.invalid";
         this.password = null;
         this.birthDate = null;

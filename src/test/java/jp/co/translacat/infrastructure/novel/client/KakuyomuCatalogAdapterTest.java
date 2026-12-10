@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class KakuyomuCatalogAdapterTest {
+    // 원문 순위 100개가 두 공개 페이지에 나뉘어도 순위·문자열 ID와 이동 정보가 보존되는지 확인한다.
     @Test
     void originalHundredCardsRemainInRankOrderAcrossTwoLogicalPages() {
         // 준비: 원본 한 페이지 100개를 기존 공개 DTO의 최대 50개로 나눈다.
@@ -46,7 +47,7 @@ class KakuyomuCatalogAdapterTest {
         var adapter = new NovelCatalogSourceAdapter(
                 mock(PlatformService.class), new SyosetuParser(), new ObjectMapper(), parser);
 
-        // 실행
+        // 같은 원본으로 두 페이지를 조회해 나뉘는 지점의 순위와 페이지 이동값을 비교한다.
         var first = adapter.parse("kakuyomu", ranking(1, "daily"), "<html></html>", 1);
         var second = adapter.parse("kakuyomu", ranking(2, "daily"), "<html></html>", 1);
 
@@ -62,6 +63,7 @@ class KakuyomuCatalogAdapterTest {
         assertThat(second.at("/pageInfo/nextPage").asInt()).isEqualTo(3);
     }
 
+    // 카쿠요무 누적 기간과 공개 페이지 번호를 원문 주소에 맞게 변환하되 소설가가 되자의 별칭은 유지한다.
     @Test
     void sourceUsesKakuyomuTemplatesAndMapsTotalAndLogicalPageWithoutChangingSyosetu() {
         // 준비
@@ -79,6 +81,8 @@ class KakuyomuCatalogAdapterTest {
         // 실행·검증: 누적은 entire로 요청하고 화면 3페이지는 원본 2페이지를 읽는다.
         assertThat(adapter.sourceUri("kakuyomu", ranking(3, "total")).toString())
                 .isEqualTo("https://kakuyomu.jp/rankings/all/entire?work_variation=all&page=2");
+
+        // 정상 변환을 먼저 확인한 뒤 미지원 기간을 거부하고 별도 플랫폼 설정은 읽지 않는지 본다.
         assertThatThrownBy(() -> adapter.sourceUri("kakuyomu", ranking(1, "quarterly")))
                 .hasMessage("NOVEL_CATALOG_REQUEST_INVALID");
         verify(platforms, never()).getPlatformByCode(PlatformCode.SYOSETU);
@@ -86,6 +90,7 @@ class KakuyomuCatalogAdapterTest {
         assertThat(NovelCatalogRequest.platform("kakuyomu")).isEqualTo("kakuyomu");
     }
 
+    // 카탈로그 원문 수집은 허용된 공개 목록 주소만 받아야 한다.
     @Test
     void catalogCannotUseOtherHostsOrEpisodeAndAccountPaths() {
         // 실행·검증: 원문 수집에 필요한 공개 목록 경로만 허용한다.
@@ -95,6 +100,8 @@ class KakuyomuCatalogAdapterTest {
             assertThatThrownBy(() -> NovelCatalogSourceAdapter.allowedUri("kakuyomu", url))
                     .isInstanceOf(RuntimeException.class);
         }
+
+        // 거부 사례 검사 후 플랫폼의 정상 공개 검색 주소는 통과하는지 확인한다.
         assertThat(NovelCatalogSourceAdapter.allowedUri("kakuyomu", "https://kakuyomu.jp/search?q=%E7%8C%AB&page=1")
                            .getHost())
                 .isEqualTo("kakuyomu.jp");

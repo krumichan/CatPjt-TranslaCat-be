@@ -27,6 +27,7 @@ public class LocalStorageResourceController {
         this.localImageStorageAdapter = localImageStorageAdapter;
     }
 
+    /** 공개 저장소 URL의 파일을 MIME 타입과 하루 캐시 정책으로 반환한다. 접두사가 없거나 파일이 아니면 404다. */
     @GetMapping("/api/v1/public/storage/**")
     public ResponseEntity<Resource> getObject(HttpServletRequest request) throws Exception {
         String requestUri = request.getRequestURI();
@@ -35,6 +36,7 @@ public class LocalStorageResourceController {
             return ResponseEntity.notFound().build();
         }
 
+        // 공개 접두사 검증 뒤 URL을 해석해 저장소가 정규화할 객체 키만 넘긴다.
         String encodedObjectKey = requestUri.substring(PUBLIC_PREFIX.length());
 
         String objectKey = URLDecoder.decode(encodedObjectKey, StandardCharsets.UTF_8);
@@ -45,6 +47,7 @@ public class LocalStorageResourceController {
             return ResponseEntity.notFound().build();
         }
 
+        // 정규화된 위치에서 실제 파일을 확인한 다음 유형을 추정하고 없으면 바이너리 형식을 사용한다.
         String detectedContentType = Files.probeContentType(path);
         MediaType mediaType = detectedContentType == null ? MediaType.APPLICATION_OCTET_STREAM
                                                           : MediaType.parseMediaType(detectedContentType);

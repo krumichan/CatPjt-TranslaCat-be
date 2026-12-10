@@ -33,6 +33,12 @@ public class UserBlockController {
         return ResponseUtil.ok(userBlockService.getBlockedUsers(loginUserId));
     }
 
+    /**
+     * 로그인 사용자가 지정한 대상에게 적용한 활성 차단을 해제한다.
+     * @param userPrincipal 인증된 차단 요청자
+     * @param blockedUserId 차단을 해제할 대상의 사용자 ID
+     * @return 차단 해제를 마쳤으면 true를 담은 응답
+     */
     @DeleteMapping("/{blockedUserId}")
     public ResponseDto<Boolean> unblockUser(
             @AuthenticationPrincipal UserPrincipal userPrincipal, @PathVariable Long blockedUserId) {

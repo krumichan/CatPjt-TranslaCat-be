@@ -31,6 +31,7 @@ class UserLogoutAuthorizationHeaderTest {
             mock(jp.co.translacat.domain.user.deletion.AccountDeletionIdentityGate.class));
     private final UserController controller = new UserController(users, mock(OAuth2AuthenticationService.class));
 
+    // 검증된 Bearer에서 얻은 사용자 ID의 구형 갱신 행만 삭제되는지 검증한다.
     @Test
     void bearerLogoutDeletesOnlyTheAuthenticatedUsersRefreshToken() {
         // 준비: 실제 JWT 서명 검증은 유지하고 DB 저장소만 모의한다.
@@ -46,6 +47,7 @@ class UserLogoutAuthorizationHeaderTest {
         verifyNoMoreInteractions(refreshTokens);
     }
 
+    // Bearer가 없거나 올바른 HTTP 인증 형식이 아니면 토큰 저장소를 호출하지 않는지 검증한다.
     @Test
     void missingOrUnsupportedAuthorizationNeverDeletesRefreshTokens() {
         // 준비
@@ -59,6 +61,7 @@ class UserLogoutAuthorizationHeaderTest {
         verifyNoInteractions(refreshTokens);
     }
 
+    // Bearer 형식을 충족해도 서명이 다르거나 JWT가 손상된 경우 세션을 폐기하지 않는지 검증한다.
     @Test
     void malformedOrUntrustedJwtNeverDeletesRefreshTokens() {
         // 준비: 올바른 형식이라도 다른 키로 서명한 토큰은 기존 JWT 검증에서 거부해야 한다.

@@ -5,7 +5,7 @@ import lombok.experimental.UtilityClass;
 @UtilityClass
 public class ValidationUtil {
     /**
-     * 문자열 내 일본어(히라가나, 가타카나, 한자)의 비중을 계산합니다.
+     * 히라가나·가타카나·한자 범위에 해당하는 UTF-16 코드 단위 수를 전체 길이로 나눈다. 공백 입력은 0이다.
      */
     public double calculateJapaneseRatio(String text) {
         if (text == null || text.isBlank())

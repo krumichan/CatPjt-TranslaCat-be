@@ -92,6 +92,7 @@ public class QueryDslUtil {
         return path.eq(value.trim());
     }
 
+    /** 유효한 문자열 경로에 대소문자 무시 부분 일치를 OR로 묶는다. 적용할 경로나 검색어가 없으면 null을 반환한다. */
     public BooleanExpression anyContainsIgnoreCaseIfHasText(String value, StringPath... paths) {
         if (!StringUtils.hasText(value) || paths == null || paths.length == 0) {
             return null;
@@ -101,6 +102,7 @@ public class QueryDslUtil {
 
         BooleanExpression expression = null;
 
+        // 정규화한 검색어를 모든 유효 열에서 비교하고 첫 항목부터 조건을 연결한다.
         for (StringPath path : paths) {
             if (path == null) {
                 continue;
@@ -145,12 +147,14 @@ public class QueryDslUtil {
         return path.lt(value);
     }
 
+    /** 양끝을 포함한 범위 조건을 만든다. 한쪽만 주면 해당 경계만 적용하고 둘 다 없으면 null을 반환한다. */
     public <T extends Comparable<?>> BooleanExpression betweenIfNotNull(
             ComparableExpression<T> path, T startValue, T endValue) {
         if (startValue == null && endValue == null) {
             return null;
         }
 
+        // 두 경계가 있으면 단일 범위를 쓰고 하나가 빠진 경우에만 단측 조건을 만든다.
         if (startValue != null && endValue != null) {
             return path.between(startValue, endValue);
         }

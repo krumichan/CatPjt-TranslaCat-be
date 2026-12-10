@@ -19,6 +19,7 @@ class BoardTranslation {
     private final AiServerClient ai;
     private final JdbcTemplate jdbc;
 
+    // 열람 권한을 확인한 호출자가 같은 버전·언어의 번역 작업을 보장하고 현재 저장된 결과 또는 처리 상태를 조회한다.
     Result read(BoardRepository.EntryRow row, Locale locale) {
         // 글의 현재 버전 및 언어 조합마다 한 작업만 등록한다. 비밀 항목은 호출 전 열람을 검사한다.
         jdbc.update("""
@@ -27,6 +28,7 @@ class BoardTranslation {
                 FROM board_entry WHERE id = ? AND revision = ?
                 """, locale.name(), row.id().toString(), row.revision());
 
+        // 현재 버전에 작업을 등록한 뒤 같은 버전과 언어의 상태만 반환한다.
         List<Result> matches = jdbc.query("""
                 SELECT title, content, state FROM board_translation
                 WHERE entry_id = ? AND revision = ? AND locale = ?
@@ -38,10 +40,10 @@ class BoardTranslation {
         return matches.isEmpty() ? new Result(null, null, false) : matches.getFirst();
     }
 
+    // 현재 글 버전의 대기 또는 임대 만료 작업 하나를 선점한다. 번역 결과는 같은 실행 토큰에만 저장하고 일시 실패는 재대기한다.
     @Scheduled(fixedDelayString = "${translacat.board.translation.interval-ms:1500}", initialDelayString = "1500",
             scheduler = "boardTranslationScheduler")
-    void
-    translateNext() {
+    void translateNext() {
         // 원문은 아직 유효한 버전에서 가져온다. 실행자가 사라지면 만료된 작업을 회수한다.
         List<Work> ready = jdbc.query("""
                 SELECT t.entry_id, t.revision, t.locale, t.attempts, e.title, e.content
@@ -56,6 +58,7 @@ class BoardTranslation {
             return;
         }
 
+        // 후보를 읽은 뒤 DB에서 상태·기한을 다시 검사해 같은 작업을 두 worker가 선점하지 않게 한다.
         Work work = ready.getFirst();
         String claim = UUID.randomUUID().toString();
         int acquired = jdbc.update("""

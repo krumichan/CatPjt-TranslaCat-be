@@ -30,6 +30,7 @@ class UserFriendStatusResolverTest {
 
     @Mock private FriendRequest friendRequest;
 
+    // 대상 ID가 현재 사용자와 같을 때 저장소를 조회하기 전에 SELF를 반환하는지 검증한다.
     @Test
     void resolveReturnsSelf() {
         when(targetUser.getId()).thenReturn(1L);
@@ -41,9 +42,11 @@ class UserFriendStatusResolverTest {
         verifyNoInteractions(userBlockService, friendService, friendRequestRepository);
     }
 
+    // 차단 상태가 참이면 친구·대기 요청 조회를 생략하고 BLOCKED를 반환하는지 검증한다.
     @Test
     void resolveReturnsBlockedBeforeFriendCheck() {
         when(targetUser.getId()).thenReturn(2L);
+        // 서로 다른 ID에서 차단만 설정해 친구 서비스가 필요한지 독립적으로 확인한다.
         when(userBlockService.isBlockedBetween(1L, 2L)).thenReturn(true);
 
         UserSearchFriendStatus result = UserFriendStatusResolver.resolve(
@@ -53,6 +56,7 @@ class UserFriendStatusResolverTest {
         verifyNoInteractions(friendService, friendRequestRepository);
     }
 
+    // 차단이 없고 친구인 경우 저장소에서 대기 요청을 조회하지 않고 FRIEND를 반환하는지 검증한다.
     @Test
     void resolveReturnsFriend() {
         when(targetUser.getId()).thenReturn(2L);
@@ -66,6 +70,7 @@ class UserFriendStatusResolverTest {
         verifyNoInteractions(friendRequestRepository);
     }
 
+    // 차단과 친구가 없고 현재 사용자가 발신자인 대기 요청이면 REQUEST_SENT를 반환하는지 검증한다.
     @Test
     void resolveReturnsRequestSent() {
         when(targetUser.getId()).thenReturn(2L);
@@ -81,6 +86,7 @@ class UserFriendStatusResolverTest {
         assertThat(result).isEqualTo(UserSearchFriendStatus.REQUEST_SENT);
     }
 
+    // 차단과 친구가 없고 현재 사용자가 수신자인 대기 요청이면 REQUEST_RECEIVED를 반환하는지 검증한다.
     @Test
     void resolveReturnsRequestReceived() {
         when(targetUser.getId()).thenReturn(2L);
@@ -97,6 +103,7 @@ class UserFriendStatusResolverTest {
         assertThat(result).isEqualTo(UserSearchFriendStatus.REQUEST_RECEIVED);
     }
 
+    // 차단·친구·미처리 요청이 없는 다른 사용자에게 NONE을 반환하는지 검증한다.
     @Test
     void resolveReturnsNone() {
         when(targetUser.getId()).thenReturn(2L);

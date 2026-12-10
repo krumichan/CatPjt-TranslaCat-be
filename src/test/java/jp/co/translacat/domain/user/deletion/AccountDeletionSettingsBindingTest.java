@@ -15,6 +15,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class AccountDeletionSettingsBindingTest {
+    // 배포 환경 변수의 네 가지 조합에서 삭제 접수와 정리 worker 설정이 독립적으로 바인딩되는지 검증한다.
     @ParameterizedTest
     @CsvSource({"false,false", "true,true", "false,true", "true,false"})
     void publicDeploymentFlagNamesBindIndependently(boolean enabled, boolean workerEnabled) throws IOException {
@@ -30,6 +31,7 @@ class AccountDeletionSettingsBindingTest {
         assertThat(settings.isWorkerEnabled()).isEqualTo(workerEnabled);
     }
 
+    // 환경 변수를 하나도 주지 않으면 삭제 접수와 정리 worker를 모두 비활성으로 읽는지 검증한다.
     @Test
     void absentPublicFlagsKeepInitialAcceptanceAndWorkerOff() throws IOException {
         // 준비
@@ -43,6 +45,7 @@ class AccountDeletionSettingsBindingTest {
         assertThat(settings.isWorkerEnabled()).isFalse();
     }
 
+    // 프로세스 환경을 제거한 뒤 시험 환경 값과 클래스패스의 공개 설정을 읽어 바인딩 문맥을 반환한다.
     private static StandardEnvironment isolatedEnvironment(Map<String, Object> values) throws IOException {
         // process 환경과 JVM -D 값도 제거한다. properties loader는 Boot의 외부 .env import를 실행하지 않는다.
         var environment = new StandardEnvironment();
@@ -50,6 +53,8 @@ class AccountDeletionSettingsBindingTest {
         environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
         environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource(
                 StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, values));
+
+        // 시스템 프로퍼티를 제외한 다음 공개 설정의 placeholder를 읽어 실제 로컬 비밀이 테스트 값보다 우선하지 않게 한다.
         new PropertiesPropertySourceLoader()
                 .load("public-application-properties", new ClassPathResource("application.properties"))
                 .forEach(source -> environment.getPropertySources().addLast(source));

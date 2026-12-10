@@ -79,12 +79,15 @@ public class JWTService {
         return generateAccessToken(userId, email, null);
     }
 
+    /** 사용자와 선택적 세션 ID를 액세스 용도로 서명한다. 세션 값이 없으면 이전 발급 형태를 사용한다. */
     public String generateAccessToken(Long userId, String email, String sessionId) {
         Map<String, Object> claims = new HashMap<>();
         claims.put(this.KEY_ID, userId);
         claims.put("token_use", "access");
         if (sessionId != null)
             claims.put("sid", sessionId);
+
+        // 용도와 세션 claim이 확정된 뒤 액세스 설정의 수명으로 서명한다.
         return this.generateToken(email, claims, accessTokenExpiredAt);
     }
 
@@ -99,24 +102,26 @@ public class JWTService {
         return generateRefreshToken(userId, email, null);
     }
 
+    /** 사용자와 선택적 세션 ID를 갱신 용도로 서명한다. 발급 수명은 갱신 토큰 설정을 따른다. */
     public String generateRefreshToken(Long userId, String email, String sessionId) {
         Map<String, Object> claims = new HashMap<>();
         claims.put(this.KEY_ID, userId);
         claims.put("token_use", "refresh");
         if (sessionId != null)
             claims.put("sid", sessionId);
+
+        // 동일한 구조에 갱신 용도를 남긴 뒤 별도 만료 설정으로 서명한다.
         return this.generateToken(email, claims, refreshTokenExpiredAt);
     }
 
     /**
-     * JWT 생성 공통 메서드
+     * 주체와 부가 claim에 토큰별 ID·발급·만료 시간을 붙이고 설정된 키로 서명한다.
      *
      * @param subject   subject (JWT 주체)
      * @param claims    JWT payload
      * @param expiredAt 만료 시간(ms)
      * @return JWT 문자열
      */
-
     private String generateToken(String subject, Map<String, Object> claims, Long expiredAt) {
         return Jwts.builder()
                 .claims()
@@ -126,6 +131,7 @@ public class JWTService {
                 .issuedAt(new Date(System.currentTimeMillis()))
                 .expiration(new Date(System.currentTimeMillis() + expiredAt))
                 .and()
+                // 필요한 claim을 모두 설정한 뒤 서명하고 compact 문자열을 만든다.
                 .signWith(getKey())
                 .compact();
     }
@@ -189,8 +195,11 @@ public class JWTService {
                 || principal.getId().equals(claims.get(KEY_ID, Long.class));
     }
 
+    /** 서명과 만료를 검사하고 액세스 용도·세션·계정 상태를 통과한 토큰의 사용자 ID를 읽는다. 거절 시 JwtException을 전달한다. */
     public Long getAccessId(String token) {
         Claims claims = extractAllClaims(token);
+
+        // 파싱과 서명이 유효한 claim에서만 권한 범위와 현재 계정 상태를 조회한다.
         if (!isAccessToken(claims) || !hasActiveSession(claims) || !activeAccount(claims)) {
             throw new JwtException("Access token required");
         }
@@ -201,6 +210,7 @@ public class JWTService {
         return sessionId(extractAllClaims(token));
     }
 
+    // 선택적 세션 claim을 읽어 현행 UUID 형식을 확인한다. 없는 경우 null을 반환하고 형식 오류는 JwtException으로 거절한다.
     private String sessionId(Claims claims) {
         String id = claims.get("sid", String.class);
         if (id != null && !id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
@@ -209,6 +219,7 @@ public class JWTService {
         return id;
     }
 
+    // 구형 sid 없는 토큰을 허용하고, 세션이 포함된 토큰은 해당 사용자의 미폐기·미만료 세션이 실제 저장됐는지 확인한다.
     private boolean hasActiveSession(Claims claims) {
         // 구형 sid 없는 access는 기존 짧은 수명과 용도 검증을 유지한다.
         String sessionId = sessionId(claims);
@@ -221,18 +232,19 @@ public class JWTService {
                 && sessions.existsByIdAndUserIdAndRevokedAtIsNullAndExpiresAtAfter(sessionId, userId, Instant.now());
     }
 
+    // 계정 저장소를 사용할 때는 활성 상태를 확인한다. sid 없는 구형 토큰은 비밀번호 재설정 이력이 없는 계정에서만 허용한다.
     private boolean activeAccount(Claims claims) {
         // 운영 생성자는 계정 저장소를 주입한다. sid 없는 구형 access도 탈퇴 상태를 우회하지 않는다.
         Long id = claims.get(KEY_ID, Long.class);
         return users == null
                 || id != null
-                && users.findById(id)
-                           .map(user
-                                   -> user.isActiveAccount()
-                                           && (sessionId(claims) != null || user.getPasswordResetAt() == null))
-                           .orElse(false);
+                        && users.findById(id)
+                                .map(user -> user.isActiveAccount()
+                                        && (sessionId(claims) != null || user.getPasswordResetAt() == null))
+                                .orElse(false);
     }
 
+    /** 유효하게 서명된 갱신 용도 또는 기존 무용도 토큰에서 활성 사용자의 ID를 읽고, 용도나 상태 불일치는 JwtException으로 전달한다. */
     public Long getRefreshId(String token) {
         Claims claims = extractAllClaims(token);
         String purpose = claims.get("token_use", String.class);
@@ -243,6 +255,7 @@ public class JWTService {
         return claims.get(KEY_ID, Long.class);
     }
 
+    // 발급된 용도 claim을 우선하며 구형 claim은 두 설정의 수명이 실제로 구분되는 경우에만 짧은 토큰으로 판정한다.
     private boolean isAccessToken(Claims claims) {
         String purpose = claims.get("token_use", String.class);
         if (purpose != null) {

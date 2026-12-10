@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class JwtKeyCanonicalizationTest {
+    // 서명기가 실제 읽은 키 바이트를 정규 Base64로 옮길 때만 기존 토큰과 새 토큰을 서로 검증할 수 있는지 확인한다.
     @Test
     void canonicalEncodingPreservesConsumedKeyAndExistingTokensWithoutDeletingPrefix() {
         // 준비: 운영 비밀 대신 선행 padding을 가진 합성 입력으로 두 decoder의 차이를 재현한다.

@@ -40,6 +40,7 @@ class UserSearchServiceTest {
 
     @InjectMocks private UserSearchService userSearchService;
 
+    // 공개 ID로 조회한 대상에 아무 관계도 없을 때 공개 프로필과 NONE을 반환하는지 검증한다.
     @Test
     @DisplayName("publicId 검색 성공 - 관계 없음")
     void searchByPublicIdWithNoneStatus() {
@@ -66,6 +67,7 @@ class UserSearchServiceTest {
         assertThat(response.friendStatus()).isEqualTo(UserSearchFriendStatus.NONE);
     }
 
+    // 현재 사용자의 공개 ID를 조회하면 자신의 프로필과 SELF를 반환하며 관계 조회를 생략하는지 검증한다.
     @Test
     @DisplayName("자기 자신 검색 처리")
     void searchSelf() {
@@ -88,6 +90,7 @@ class UserSearchServiceTest {
                 .findBetweenUsersByStatus(anyLong(), anyLong(), any(FriendRequestStatus.class));
     }
 
+    // 차단 상태가 없고 이미 친구이면 대기 요청을 조회하지 않고 FRIEND를 반환하는지 검증한다.
     @Test
     @DisplayName("이미 친구인 사용자 상태 반환")
     void searchFriend() {
@@ -110,6 +113,7 @@ class UserSearchServiceTest {
                 .findBetweenUsersByStatus(anyLong(), anyLong(), any(FriendRequestStatus.class));
     }
 
+    // 현재 사용자에서 대상으로 향하는 미처리 요청이 화면의 보낸 요청 상태로 표시되는지 검증한다.
     @Test
     @DisplayName("내가 보낸 친구 요청 상태 반환")
     void searchRequestSent() {
@@ -133,6 +137,7 @@ class UserSearchServiceTest {
         assertThat(response.friendStatus()).isEqualTo(UserSearchFriendStatus.REQUEST_SENT);
     }
 
+    // 대상에서 현재 사용자로 향하는 미처리 요청이 받은 요청 상태로 표시되는지 검증한다.
     @Test
     @DisplayName("내가 받은 친구 요청 상태 반환")
     void searchRequestReceived() {
@@ -156,6 +161,7 @@ class UserSearchServiceTest {
         assertThat(response.friendStatus()).isEqualTo(UserSearchFriendStatus.REQUEST_RECEIVED);
     }
 
+    // 현재 사용자와 대상이 차단 관계라면 친구와 대기 요청을 확인하기 전에 BLOCKED를 반환하는지 검증한다.
     @Test
     @DisplayName("차단 관계 상태 반환")
     void searchBlocked() {
@@ -165,6 +171,7 @@ class UserSearchServiceTest {
 
         when(userRepository.findByPublicId("TCAT-00000002")).thenReturn(Optional.of(targetUser));
         when(userProfileQueryService.getSummaryByUser(targetUser)).thenReturn(createSummary(targetUser));
+        // 대상 프로필 조회 뒤 차단을 확인하면 후속 친구·요청 조회를 중단해야 한다.
         when(userBlockService.isBlockedBetween(loginUserId, 2L)).thenReturn(true);
 
         // when
@@ -178,6 +185,7 @@ class UserSearchServiceTest {
                 .findBetweenUsersByStatus(anyLong(), anyLong(), any(FriendRequestStatus.class));
     }
 
+    // 미등록 공개 ID로 검색하면 정해진 사용자 조회 오류를 반환하는지 검증한다.
     @Test
     @DisplayName("존재하지 않는 publicId 처리")
     void failWhenPublicIdDoesNotExist() {
@@ -217,6 +225,7 @@ class UserSearchServiceTest {
         return new UserSummaryProfileResponseDto(user.getId(), user.getPublicId(), user.getUsername(), null);
     }
 
+    // 공개 ID와 화면 이름을 지정한 모의 계정으로 만든 뒤 내부 사용자 번호를 설정한다.
     private User createUser(Long id, String email, String username, String publicId) {
         User user = User.createLocalUser(email, "password", username, Role.USER, publicId);
         user.setId(id);

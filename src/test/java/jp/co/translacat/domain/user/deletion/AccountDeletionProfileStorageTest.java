@@ -18,6 +18,7 @@ import static org.mockito.Mockito.*;
 class AccountDeletionProfileStorageTest {
     @TempDir Path root;
 
+    // 로컬 프로필 접두어를 정리한 뒤 인접 ID의 계정과 별도 오디오 저장소는 유지되는지 검증한다.
     @Test
     void localCleanupRemovesCurrentAndOrphanProfileObjectsButPreservesOtherAccountsAndPrivateAudio() throws Exception {
         // 준비
@@ -43,6 +44,7 @@ class AccountDeletionProfileStorageTest {
         assertThat(storage.deleteUserProfileObjects(1)).isTrue();
     }
 
+    // 대상의 정확한 접두어로 조회·삭제하고 이후 추가 조회로 목록이 비었는지 검증한다.
     @Test
     void s3CleanupUsesExactAccountPrefixAndVerifiesNoRemainingObjects() {
         // 준비
@@ -60,13 +62,14 @@ class AccountDeletionProfileStorageTest {
         // 실행
         assertThat(storage.deleteUserProfileObjects(1)).isTrue();
 
-        // 검증
+        // 삭제 전후 같은 접두어로 두 번 읽고 목록의 대상 키 하나에만 삭제를 요청했는지 확인한다.
         verify(s3, times(2))
                 .listObjectsV2(argThat((ListObjectsV2Request request) -> request.prefix().equals("user-profile/1/")));
         verify(s3).deleteObject(
                 argThat((DeleteObjectRequest request) -> request.key().equals("user-profile/1/profile/orphan.jpg")));
     }
 
+    // 다른 사용자 접두어의 객체는 삭제를 요청하지 않고 공급자 실패도 완료로 인정하지 않는지 검증한다.
     @Test
     void s3ForeignPrefixAndProviderFailureCannotBeTreatedAsDeletionSuccess() {
         // 준비
@@ -84,6 +87,8 @@ class AccountDeletionProfileStorageTest {
 
         // 검증
         verify(s3, never()).deleteObject(any(DeleteObjectRequest.class));
+
+        // 다른 소유권의 키가 삭제되지 않았음을 확인한 뒤 같은 호출의 공급자 실패를 별도로 검사한다.
         when(s3.listObjectsV2(any(ListObjectsV2Request.class)))
                 .thenThrow(S3Exception.builder().statusCode(503).message("synthetic").build());
         assertThatThrownBy(() -> storage.deleteUserProfileObjects(1)).isInstanceOf(RuntimeException.class);

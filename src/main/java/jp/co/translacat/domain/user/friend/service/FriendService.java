@@ -27,6 +27,13 @@ public class FriendService {
 
     @PersistenceContext private EntityManager entities;
 
+    /**
+     * 활성 사용자의 ID로 서로의 친구 관계를 만들거나 이전에 제거된 관계를 복원한다.
+     * @param userId1 첫 사용자 ID
+     * @param userId2 다른 사용자 ID
+     * @return 생성되거나 복원된 친구 행
+     * @throws BusinessException 사용자를 찾지 못하거나 이미 활성 친구인 경우
+     */
     @Transactional
     public Friend createFriend(Long userId1, Long userId2) {
         User user1 = getUser(userId1);
@@ -35,11 +42,19 @@ public class FriendService {
         return createFriend(user1, user2);
     }
 
+    /**
+     * 두 사용자 행을 같은 순서로 잠그고 기존 관계를 찾아 다시 활성화하거나 새 관계를 저장한다.
+     * @param user1 첫 사용자 엔티티
+     * @param user2 두 번째 사용자 엔티티
+     * @return 활성화된 친구 관계
+     */
     @Transactional
     public Friend createFriend(User user1, User user2) {
         // 양방향 요청도 같은 ID 순서로 잠가 탈퇴와 친구 관계 복원이 교차하지 않는다.
         User lower = UserAccountWriteFence.lock(entities, user1.getId() < user2.getId() ? user1 : user2);
         User higher = UserAccountWriteFence.lock(entities, user1.getId() < user2.getId() ? user2 : user1);
+
+        // 두 계정이 유효하다는 것을 확인한 뒤 관계를 조회해 탈퇴와 쓰기 경합 중에 잘못된 친구 행을 남기는 것을 막는다.
         return friendRepository.findByUserIds(user1.getId(), user2.getId())
                 .map(this::restoreOrThrowIfActive)
                 .orElseGet(() -> friendRepository.save(Friend.create(lower, higher)));
@@ -75,6 +90,7 @@ public class FriendService {
         friend.softDelete();
     }
 
+    // 로그인 사용자를 뺀 상대의 공개 프로필 요약과 친구 행을 묶어 목록 응답으로 반환한다.
     private FriendResponseDto toResponse(Friend friend, Long loginUserId) {
         User friendUser = extractFriendUser(friend, loginUserId);
         UserSummaryProfileResponseDto friendProfile = userProfileQueryService.getSummaryByUser(friendUser);
@@ -82,6 +98,7 @@ public class FriendService {
         return FriendResponseDto.of(friend, friendProfile);
     }
 
+    // 관계에 로그인 사용자가 참여하는지 양쪽을 확인하고 상대를 반환한다. 구성원이 아니면 조회 오류를 던진다.
     private User extractFriendUser(Friend friend, Long loginUserId) {
         if (friend.getUserLow().getId().equals(loginUserId)) {
             return friend.getUserHigh();
@@ -94,6 +111,7 @@ public class FriendService {
         throw new BusinessException("친구 관계에 포함된 사용자가 아닙니다.", "FRIEND_USER_NOT_INCLUDED");
     }
 
+    // 삭제 상태의 기존 행은 활성화하고 활성 관계가 이미 있으면 중복 친구 오류를 던진다.
     private Friend restoreOrThrowIfActive(Friend friend) {
         if (friend.isActive()) {
             throw new BusinessException("이미 친구 관계입니다.", "FRIEND_ALREADY_EXISTS");

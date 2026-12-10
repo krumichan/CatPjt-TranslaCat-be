@@ -51,10 +51,14 @@ public class AccountbookNotificationDelivery {
                 VALUES (?, ?, ?)
                 ON DUPLICATE KEY UPDATE job_id = job_id
                 """, event.jobId(), hash, deliveryId);
+
+        // 잠근 영수증으로 본문 충돌과 동일 재전송을 구별한다. 신규 수신만 사용자 조회와 알림 생성으로 이어진다.
         var receipt = jdbc.queryForObject("""
                 SELECT payload_hash, delivery_id
                 FROM accountbook_analysis_notification_receipt WHERE job_id = ? FOR UPDATE
                 """, (row, index) -> new Receipt(row.getString(1), row.getString(2)), event.jobId());
+
+        // 발급된 ID를 비교하기 전에 같은 작업 번호의 본문이 동일한지 확인한다.
         if (!hash.equals(receipt.payloadHash())) {
             return false;
         }

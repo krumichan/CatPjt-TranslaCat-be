@@ -27,6 +27,7 @@ class AccountDeletionPersonalDataTest {
     // 서버 현지 날짜와 UTC의 차이에 의존하지 않고 grace/cutoff보다 확실히 오래된 접수를 만든다.
     private final Instant requested = Instant.now().minusSeconds(120);
 
+    // 가계부·감사·프로필 메타데이터를 독립 DB에 만들고 실제 외부 객체의 삭제는 모의 저장소로 대체한다.
     @BeforeEach
     void prepare() {
         // 준비: 기존 사용자/공유 가계부/개인 객체를 표현하는 격리 DB이며 외부 저장소는 fake다.
@@ -58,6 +59,8 @@ class AccountDeletionPersonalDataTest {
         jdbc.execute(
                 "create table audit_probe(id bigint,created_by varchar(50),created_at timestamp,updated_by varchar(50),updated_at timestamp)");
         jdbc.update("insert into `user` values(1,'DELETION_PENDING'),(2,'ACTIVE'),(3,'ACTIVE')");
+
+        // DB에 작업과 소유권을 먼저 준비한 다음 두 데이터 소유 모듈과 외부 저장소의 기본 성공 응답을 연결한다.
         storage = mock(ImageStoragePort.class);
         when(storage.supportsAccountDeletion()).thenReturn(true);
         when(storage.deleteUserProfileObjects(1)).thenReturn(true);
@@ -69,6 +72,7 @@ class AccountDeletionPersonalDataTest {
                 List.of(novel, voice), new DataSourceTransactionManager(source));
     }
 
+    // 공유 가계부와 거래는 새 소유자에게 넘기고 단독 가계부만 제거하며 다른 소유자의 책은 보존하는지 검증한다.
     @Test
     void sharedBookIsTransferredAndPersonalBookIsPhysicallyDeletedWithoutAffectingAnotherOwnersBook() {
         // 준비
@@ -97,6 +101,7 @@ class AccountDeletionPersonalDataTest {
         assertThat(jdbc.queryForObject("select user_id from account_book where id=30", Long.class)).isEqualTo(2);
     }
 
+    // 개별 도메인이 완료되지 않아도 독립 DB 행과 다른 도메인을 진행하고 전체 완료는 보류하는지 검증한다.
     @Test
     void incompleteDomainStillDeletesIndependentPersonalDataWithoutCompletingTheAggregate() {
         // 준비
@@ -111,6 +116,7 @@ class AccountDeletionPersonalDataTest {
         verify(voice).clean(any());
     }
 
+    // 개별 도메인 예외를 호출자에게 전달하기 전에 가능한 개인 DB 정리를 커밋하는지 검증한다.
     @Test
     void failedDomainStillDeletesIndependentPersonalDataAndRemainsRetryable() {
         // 준비
@@ -125,6 +131,7 @@ class AccountDeletionPersonalDataTest {
         verify(voice).clean(any());
     }
 
+    // 이메일 재가입을 막는 PENDING 상태에서 늦게 커밋된 옛 감사 값도 정리되는지 검증한다.
     @Test
     void pendingReservationAllowsScrubbingPreacceptanceWritesThatCommittedLate() {
         // 준비
@@ -141,6 +148,7 @@ class AccountDeletionPersonalDataTest {
                 .isEqualTo("DELETED");
     }
 
+    // 이미 끝난 작업의 늦은 실행 결과가 같은 이메일로 가입한 새 계정의 감사 필드를 변경하지 않는지 검증한다.
     @Test
     void staleCleanupAfterCompletionNeverScrubsANewAccountsAuditWithTheSameEmail() {
         // 준비: 완료가 예약을 해제한 다음 같은 이메일로 만들어진 기록이다.
@@ -159,6 +167,7 @@ class AccountDeletionPersonalDataTest {
                 .isEqualTo("old@example.com");
     }
 
+    // 프로필 행 삭제 뒤 외부 객체 삭제가 실패해도 키가 남아 같은 작업의 다음 시도에서 정리되는지 검증한다.
     @Test
     void profileObjectDeletionFailureRemainsDurableAndSameObjectRetrySucceeds() {
         // 준비
@@ -171,6 +180,8 @@ class AccountDeletionPersonalDataTest {
         assertThat(jdbc.queryForList("select email from user_allowed", String.class))
                 .containsExactly("another@example.com");
         assertThat(cleanup.cleanObjects(operation)).isFalse();
+
+        // BE 데이터 단계가 끝나기 전에는 객체 삭제가 보류되고 이후에만 저장소 오류 경로를 검사한다.
         jdbc.update("insert into account_deletion_step values(?,'BE_DATA','COMPLETED')", operation);
         doThrow(new IllegalStateException("synthetic storage outage")).when(storage).delete(anyString());
 
@@ -179,6 +190,8 @@ class AccountDeletionPersonalDataTest {
         assertThat(jdbc.queryForObject(
                            "select count(*) from account_deletion_object where completed=false", Integer.class))
                 .isEqualTo(2);
+
+        // 삭제 호출이 실패했을 때 남아 있는 큐를 확인한 뒤 같은 키로 재시도한다.
         doNothing().when(storage).delete(anyString());
         assertThat(cleanup.cleanObjects(operation)).isTrue();
 
@@ -190,6 +203,7 @@ class AccountDeletionPersonalDataTest {
         verify(storage, atLeastOnce()).delete("user-profile/1/profile/private.jpg");
     }
 
+    // 프로필이나 DB 큐의 잘못된 키를 실제 저장소 호출에서 제외하고 완료를 보류하는지 검증한다.
     @Test
     void foreignAndTraversalKeysAreNeverPassedToObjectDeletion() {
         // 준비: 참조 데이터가 잘못되어도 다른 계정과 시스템 파일을 삭제하지 않는다.
@@ -209,6 +223,7 @@ class AccountDeletionPersonalDataTest {
         verify(storage, never()).delete(anyString());
     }
 
+    // 이름을 가진 모의 정리 모듈을 반환한다. 각 테스트는 기본 성공 결과를 미완료나 실패로 바꿀 수 있다.
     private AccountDeletionDomainCleanup domain(String name) {
         var domain = mock(AccountDeletionDomainCleanup.class);
         when(domain.domain()).thenReturn(name);
@@ -216,6 +231,7 @@ class AccountDeletionPersonalDataTest {
         return domain;
     }
 
+    // 저장소 목록이 비고 보호 시간이 지나도 미확인 쓰기 두 상태는 정리 완료 근거가 될 수 없는지 검증한다.
     @Test
     void uncertainOrInterruptedProfilePutNeverCompletesFromEmptyStorageOrElapsedTimeAlone() {
         // 준비: 제공자의 응답을 잃은 PUT은 며칠이 지나도 terminal 증거가 아니다.

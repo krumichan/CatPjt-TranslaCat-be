@@ -17,6 +17,15 @@ public class AccountDeletionStore {
         this.jdbc = jdbc;
     }
 
+    /**
+     * 방금 발급한 증명을 사용자·세션·용도에 묶어 저장한다. 토큰과 nonce 원문은 지문으로 변환한다.
+     * @param token 방금 발급한 토큰 원문
+     * @param userId 증명의 소유자
+     * @param sid 발급된 세션 ID
+     * @param kind 이 증명이 허용하는 삭제 관련 작업
+     * @param nonce Google 인증에 보낼 선택값
+     * @param now 발급 시각
+     */
     public void proof(String token, long userId, String sid, String kind, String nonce, Instant now) {
         jdbc.update(
                 "insert into account_deletion_proof (token_hash,user_id,session_id,kind,nonce_hash,created_at,expires_at) values (?,?,?,?,?,?,?)",
@@ -24,6 +33,12 @@ public class AccountDeletionStore {
                 ts(now), ts(now.plusSeconds(300)));
     }
 
+    /**
+     * 정규 증명 원문의 지문으로 저장된 행을 조회하고 변경 작업이면 호출자의 트랜잭션에서 행을 잠근다.
+     * @param token 조회할 증명 원문
+     * @param lock 상태 변경을 위해 행 잠금을 잡을지 여부
+     * @return 일치하는 증명 정보 또는 빈 값
+     */
     public Optional<Proof> proof(String token, boolean lock) {
         return jdbc
                 .query("select * from account_deletion_proof where token_hash=?" + (lock ? " for update" : ""),
@@ -44,6 +59,12 @@ public class AccountDeletionStore {
             throw DeletionTokens.invalid();
     }
 
+    /**
+     * 삭제 접수의 진행 상태를 읽고 변경 경계라면 조회 시 행 잠금을 함께 얻는다.
+     * @param id 클라이언트가 제공한 삭제 작업 ID
+     * @param lock 행 잠금을 획득할지 여부
+     * @return 작업 상태 또는 미등록을 뜻하는 빈 값
+     */
     public Optional<Operation> operation(String id, boolean lock) {
         return jdbc
                 .query("select * from account_deletion_operation where operation_id=?" + (lock ? " for update" : ""),
@@ -100,9 +121,19 @@ public class AccountDeletionStore {
                 == 1;
     }
 
+    /**
+     * 현재 소유 리스의 결과를 확정한다. 실패하거나 아직 끝나지 않은 단계에는 다음 시도를 예약한다.
+     * @param id 삭제 작업 ID
+     * @param step 완료 여부를 기록할 필수 단계
+     * @param lease 단계 점유 시 발급받은 ID
+     * @param complete 최종 단계 결과가 확인됐는지 여부
+     * @param now 결과를 반영하는 기준 시각
+     */
     public void finish(String id, String step, String lease, boolean complete, Instant now) {
         Integer attempts = jdbc.queryForObject(
                 "select attempts from account_deletion_step where operation_id=? and step=?", Integer.class, id, step);
+
+        // 기존 시도 횟수로 재시도 시각을 계산하고 현재 리스가 여전히 일치하는 경우에만 갱신한다.
         long delay = complete ? 0 : Math.min(3600, 60L << Math.min(6, Math.max(0, attempts - 1)));
         jdbc.update(
                 "update account_deletion_step set status=?,lease_id=null,next_attempt_at=? where operation_id=? and step=? and lease_id=?",

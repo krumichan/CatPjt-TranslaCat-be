@@ -34,19 +34,22 @@ public class SyosetuEpisodeStrategy implements EpisodeStrategy {
         return String.format(pattern, urlArgs);
     }
 
+    /**
+     * 소설가가 되자 회차 페이지에서 본문·이동 정보와 연결된 작품 정보를 수집한다.
+     */
     @Override
     public EpisodeDetailContext scrape(String url) {
-        // 1. 원문 데이터 가져오기 및 파싱
+        // 원문 HTML을 하나의 문서로 만들고 이후 추출 단계에서 같은 내용을 사용한다.
         String response = this.legacyApiClientFacade.get(url, String.class);
         Document document = Jsoup.parse(response);
 
-        // 2. Episode Pager 정보 추출
+        // 원문 회차 문서에서 먼저 이전·다음·목록의 이동 정보를 읽는다.
         EpisodePagerContext pager = this.syosetuParser.parseEpisodePager(document);
 
-        // 3. 소설 상세 정보 추출
+        // 문서의 작품 정보 링크가 있을 때 연결된 작품 상세를 조회한다.
         NovelContext novelContext = this.fetchNovelContextFromHeader(document);
 
-        // 4. 에피소드 기본 정보 및 본문 추출
+        // 요청 경로에서 현재 회차 ID를 확인한 뒤 제목과 본문을 같은 회차 문맥에 담는다.
         String episodeId = this.syosetuParser.extractEpisodeId(PathUtil.extractPath(url));
         List<RawEpisodeContext> rawEpisodes = this.syosetuParser.parseCurrentEpisodeInfo(document, episodeId);
         List<EpisodeContentContext> contents = this.syosetuParser.parseEpisodeContents(document);
@@ -59,6 +62,7 @@ public class SyosetuEpisodeStrategy implements EpisodeStrategy {
                 .build();
     }
 
+    // 회차 헤더가 가리키는 작품 상세를 읽는다. 링크가 없으면 외부 요청 없이 null을 반환한다.
     private NovelContext fetchNovelContextFromHeader(Document document) {
         // 소설 작품 정보 URL 취득.
         String detailUrl = this.syosetuParser.extractNovelDetailUrlFromHeader(document);
@@ -68,7 +72,7 @@ public class SyosetuEpisodeStrategy implements EpisodeStrategy {
             return null;
         }
 
-        // 소설 작품 정보 페이지 스크랩.
+        // 링크가 확인된 경우에만 작품 상세를 요청해 회차의 상위 메타데이터로 사용한다.
         String NovelDetailResponse = this.legacyApiClientFacade.get(detailUrl, String.class);
         Document detailDocument = Jsoup.parse(NovelDetailResponse);
 

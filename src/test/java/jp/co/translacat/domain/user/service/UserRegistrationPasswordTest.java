@@ -51,6 +51,7 @@ class UserRegistrationPasswordTest {
     @Mock jp.co.translacat.domain.user.deletion.AccountDeletionIdentityGate deletionIdentities;
     @InjectMocks UserService userService;
 
+    // 이메일이 삭제 예약 중이면 증명 소비, 사용자 저장과 프로필 생성 전에 가입이 차단되는지 검증한다.
     @Test
     void pendingDeletionReservationStopsLocalRegistrationBeforeConsumingProof() throws Exception {
         // 준비
@@ -67,6 +68,7 @@ class UserRegistrationPasswordTest {
         verify(userRepository, never()).saveAndFlush(any());
     }
 
+    // 새 Google 식별자여도 이메일이 예약 중이면 새 계정 저장을 시작하지 않는지 검증한다.
     @Test
     void pendingDeletionReservationAlsoStopsAutomaticSocialRegistration() {
         // 준비
@@ -85,6 +87,7 @@ class UserRegistrationPasswordTest {
         verify(userRepository, never()).saveAndFlush(any());
     }
 
+    // 이메일 증명을 확인한 가입은 원문 대신 해시만 저장하고 기본 프로필을 생성하는지 검증한다.
     @Test
     void localRegistrationStoresOnlyTheEncodedPassword() throws Exception {
         // 준비: 검증된 이메일과 비공개 생년월일을 가진 가입 요청이다.
@@ -103,11 +106,14 @@ class UserRegistrationPasswordTest {
         verify(emailVerification).consume("proof", "receipt@example.com", EmailVerificationPurpose.REGISTER, null);
         assertThat(saved.getBirthDate()).isEqualTo(LocalDate.of(2000, 1, 2));
         assertThat(saved.getEmailVerifiedAt()).isNotNull();
+
+        // 인증과 사용자 정보의 저장 상태를 확인한 뒤 초기 프로필도 같은 가입 흐름에서 만들어졌는지 본다.
         var profile = ArgumentCaptor.forClass(UserProfile.class);
         verify(userProfiles).saveAndFlush(profile.capture());
         assertThat(profile.getValue().getNickname()).isEqualTo("receipt");
     }
 
+    // 증명이 거부되면 비밀번호 인코딩과 사용자·프로필 저장을 하지 않는지 검증한다.
     @Test
     void unverifiedRegistrationCannotStoreUserOrProfile() throws Exception {
         // 준비
@@ -122,6 +128,7 @@ class UserRegistrationPasswordTest {
         verifyNoInteractions(userProfiles, passwordEncoder);
     }
 
+    // 메일 증명이 있어도 이미 등록된 이메일의 중복 가입은 거부되는지 검증한다.
     @Test
     void existingEmailCannotBeRegisteredAgainAfterVerification() throws Exception {
         // 준비
@@ -136,6 +143,7 @@ class UserRegistrationPasswordTest {
         verifyNoInteractions(userProfiles, passwordEncoder);
     }
 
+    // 다른 Google subject에 같은 주소가 사용된 경우 새 계정을 만들지 않고 명시적 연결 오류를 반환하는지 검증한다.
     @Test
     void sameEmailGoogleLoginRequiresExplicitLinkInsteadOfCreatingSecondUser() {
         // 준비
@@ -151,6 +159,7 @@ class UserRegistrationPasswordTest {
         verify(userRepository, never()).saveAndFlush(any());
     }
 
+    // 연결된 Google subject가 같으면 변경된 외부 주소·닉네임으로 기존 계정 정보를 덮어쓰지 않는지 검증한다.
     @Test
     void linkedSubjectKeepsExistingUserWhenGoogleEmailChanges() {
         // 준비

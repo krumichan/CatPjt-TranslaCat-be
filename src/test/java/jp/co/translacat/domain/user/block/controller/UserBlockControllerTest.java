@@ -36,6 +36,7 @@ class UserBlockControllerTest {
     private MockMvc mockMvc;
     private ObjectMapper objectMapper;
 
+    // 외부 서버 없이 실제 컨트롤러의 파라미터 바인딩과 인증 principal 해석을 시험할 MockMvc를 준비한다.
     @BeforeEach
     void setUp() {
         userBlockService = mock(UserBlockService.class);
@@ -52,6 +53,7 @@ class UserBlockControllerTest {
         SecurityContextHolder.clearContext();
     }
 
+    // 차단 요청에서 인증 주체와 대상 공개 ID를 전달하고 응답에 대상의 공개 요약이 들어가는지 검증한다.
     @Test
     @DisplayName("사용자 차단 API 테스트")
     void blockUser() throws Exception {
@@ -76,6 +78,7 @@ class UserBlockControllerTest {
         verify(userBlockService).blockUser(loginUserId, request);
     }
 
+    // 인증한 사용자 기준의 차단 목록에 저장 서비스가 반환한 대상 ID와 공개 번호가 포함되는지 검증한다.
     @Test
     @DisplayName("차단 목록 조회 API 테스트")
     void getBlockedUsers() throws Exception {
@@ -95,6 +98,7 @@ class UserBlockControllerTest {
         verify(userBlockService).getBlockedUsers(loginUserId);
     }
 
+    // DELETE 경로의 대상 ID를 로그인 사용자 ID와 함께 보내 성공 결과를 반환하는지 검증한다.
     @Test
     @DisplayName("차단 해제 API 테스트")
     void unblockUser() throws Exception {
@@ -104,6 +108,7 @@ class UserBlockControllerTest {
         setAuthentication(loginUserId);
 
         // when & then
+        // 요청에는 대상의 경로 ID만 제공하고 호출자 ID는 인증 문맥에서 얻는지 검증한다.
         mockMvc.perform(delete("/api/v1/blocks/{blockedUserId}", blockedUserId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.resultCode").value(200))
@@ -112,6 +117,7 @@ class UserBlockControllerTest {
         verify(userBlockService).unblockUser(loginUserId, blockedUserId);
     }
 
+    // 누락된 사용자 인증으로 차단에 접근할 때 본문이 있어도 서비스를 호출하지 않는지 검증한다.
     @Test
     @DisplayName("로그인하지 않은 사용자는 차단할 수 없다")
     void failWhenUnauthenticatedBlockUser() {
@@ -154,6 +160,7 @@ class UserBlockControllerTest {
                 LocalDateTime.of(2026, 6, 28, 10, 0));
     }
 
+    // 지정한 내부 사용자 ID의 principal을 현재 테스트 요청에서 읽을 수 있게 인증 문맥에 넣는다.
     private void setAuthentication(Long userId) {
         User user = User.createLocalUser("test@example.com", "password", "testUser", Role.USER, "TCAT-00000001");
         user.setId(userId);

@@ -35,6 +35,7 @@ public class S3CompatibleImageStorageAdapter implements ImageStoragePort, NovelA
         this.publicBaseUrl = stripTrailingSlash(properties.getS3().getPublicBaseUrl());
     }
 
+    /** 이미지 바이트를 공개 캐시 정책과 지정 MIME으로 업로드한다. SDK가 실패하면 업무 예외로 전달한다. */
     @Override
     public void store(ImageStorageUpload upload) {
         PutObjectRequest request = PutObjectRequest.builder()
@@ -47,6 +48,7 @@ public class S3CompatibleImageStorageAdapter implements ImageStoragePort, NovelA
                                                            .apiCallAttemptTimeout(java.time.Duration.ofSeconds(15)))
                                            .build();
 
+        // 요청에 객체 키·캐시·호출 제한을 지정한 뒤 실제 이미지 바이트를 전송한다.
         try {
             s3Client.putObject(request, RequestBody.fromBytes(upload.bytes()));
         } catch (SdkException e) {
@@ -54,6 +56,7 @@ public class S3CompatibleImageStorageAdapter implements ImageStoragePort, NovelA
         }
     }
 
+    /** 설정 버킷의 지정 객체를 제한 시간 안에서 삭제한다. SDK 오류는 이미지 삭제 업무 오류로 전달한다. */
     @Override
     public void delete(String objectKey) {
         DeleteObjectRequest request = DeleteObjectRequest.builder()
@@ -81,6 +84,7 @@ public class S3CompatibleImageStorageAdapter implements ImageStoragePort, NovelA
         return true;
     }
 
+    /** 양의 계정 ID로 제한한 버킷 접두사의 객체를 최대 100개 처리한다. 잔여 객체가 없을 때 true다. */
     @Override
     public boolean deleteUserProfileObjects(long userId) {
         if (userId <= 0)
@@ -110,6 +114,8 @@ public class S3CompatibleImageStorageAdapter implements ImageStoragePort, NovelA
                                                 .apiCallAttemptTimeout(java.time.Duration.ofSeconds(3)))
                                 .build());
             }
+
+            // 삭제 후 접두사를 한 건만 더 조회해 다음 배치가 필요한지 판단한다.
             var remaining = s3Client.listObjectsV2(ListObjectsV2Request.builder()
                             .bucket(bucket)
                             .prefix(prefix)
@@ -129,8 +135,10 @@ public class S3CompatibleImageStorageAdapter implements ImageStoragePort, NovelA
         putAndGetEtag(objectKey, file, contentType, bytes, sha256);
     }
 
+    /** 음성 키에 파일·타입·해시 메타데이터를 저장하고 SDK가 반환한 ETag를 전달한다. 저장 취소·실패는 공통 저장소 오류다. */
     @Override
     public String putAndGetEtag(String objectKey, Path file, String contentType, long bytes, String sha256) {
+        // 전송 전에 음성 객체용 키를 검사하고 해시 메타데이터로 이후 조회에서 동일 바이트를 대조할 수 있게 한다.
         requireAudioKey(objectKey);
         try {
             // 기존 이미지 R2 bucket을 공유한다. 재생 응답은 BE가 전달하며 bucket 자체는 공개 접근 가능하다.
@@ -151,6 +159,7 @@ public class S3CompatibleImageStorageAdapter implements ImageStoragePort, NovelA
         }
     }
 
+    /** 음성 객체의 크기·해시·미디어 메타데이터를 반환한다. 저장소 404와 나머지 연결 오류를 구분한다. */
     @Override
     public ObjectInfo head(String objectKey) {
         requireAudioKey(objectKey);
@@ -172,10 +181,12 @@ public class S3CompatibleImageStorageAdapter implements ImageStoragePort, NovelA
         delete(objectKey);
     }
 
+    /** 음성 객체의 본문과 원격 MIME 타입을 최대 지정 크기까지 읽는다. 객체 누락과 크기 초과 및 저장소 장애를 구분한다. */
     @Override
     public ObjectData read(String objectKey, int maxBytes) {
         requireAudioKey(objectKey);
         try (var stream = s3Client.getObject(GetObjectRequest.builder().bucket(bucket).key(objectKey).build())) {
+            // 크기 초과를 판단할 만큼만 읽고 스트림은 성공과 실패 모두에서 닫힌다.
             byte[] data = stream.readNBytes(maxBytes + 1);
             if (data.length > maxBytes)
                 throw new NovelProblem("AUDIO_OBJECT_TOO_LARGE", 502);

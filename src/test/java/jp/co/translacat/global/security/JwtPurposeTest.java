@@ -23,6 +23,7 @@ class JwtPurposeTest {
     private final byte[] key = new byte[32];
     private final JWTService jwt = new JWTService(Base64.getEncoder().encodeToString(key), 60_000, 600_000);
 
+    // 고정 이메일과 지정 ID를 가진 합성 활성 사용자를 만들어 토큰의 계정 일치 비교에 사용한다.
     private UserPrincipal principal(long id) {
         User user = User.createLocalUser("cat@example.com", "encoded", "Cat", Role.USER, "fixture-public-id");
         user.setId(id);
@@ -34,9 +35,10 @@ class JwtPurposeTest {
         SecurityContextHolder.clearContext();
     }
 
+    // 정상 사용자의 액세스 토큰만 API 검증을 통과하고 갱신과 액세스 토큰이 서로의 경로에서 거절되는지 검증한다.
     @Test
     void refreshCannotAuthenticateApiAndAccessCannotRotateSession() {
-        // 준비
+        // 같은 사용자에게 두 용도의 토큰을 발급해 사용자 차이와 토큰 용도 차이를 따로 비교한다.
         String access = jwt.generateAccessToken(1L, "cat@example.com");
         String refresh = jwt.generateRefreshToken(1L, "cat@example.com");
 
@@ -50,9 +52,10 @@ class JwtPurposeTest {
         assertThat(jwt.generateRefreshToken(1L, "cat@example.com")).isNotEqualTo(refresh);
     }
 
+    // 용도 claim이 없는 과거 토큰은 수명이 짧을 때만 보호 API에 호환되며, 설정 수명이 같으면 거부되는지 검증한다.
     @Test
     void acceptsShortLegacyAccessButRejectsLegacyRefreshForApi() {
-        // 준비
+        // 용도 값이 없는 두 수명과 수명을 구별할 수 없는 설정을 함께 준비한다.
         String shortToken = legacy(60_000);
         String longToken = legacy(600_000);
         var ambiguous = new JWTService(Base64.getEncoder().encodeToString(key), 600_000, 600_000);
@@ -64,9 +67,10 @@ class JwtPurposeTest {
         assertThat(ambiguous.validateToken(shortToken, principal(1L))).isFalse();
     }
 
+    // 잘못된 Bearer 또는 갱신 토큰은 계정 조회 없이 필터 체인의 다음 단계로 넘어가며 인증 컨텍스트에 남지 않는지 검증한다.
     @Test
     void filterLeavesRefreshAndMalformedRequestsUnauthenticated() throws Exception {
-        // 준비
+        // 사용자 조회에 사용되는 컨텍스트를 대역으로 둬 실패 요청이 그 전에 차단되는지 확인한다.
         var context = mock(ApplicationContext.class);
         var filter = new JwtFilter(jwt, context);
 

@@ -22,6 +22,11 @@ final class NovelGatewayBodySubscriber implements HttpResponse.BodySubscriber<by
         subscription = value;
         value.request(1);
     }
+
+    /**
+     * 상류 응답의 다음 버퍼 묶음을 제한 안에서 소비한다.
+     * @param buffers 전송 순서대로 받은 본문 조각들
+     */
     public void onNext(List<ByteBuffer> buffers) {
         // 오디오 base64도 상한 안에서만 수신하며 초과 시 네트워크 구독을 취소한다.
         for (ByteBuffer buffer : buffers) {
@@ -34,6 +39,8 @@ final class NovelGatewayBodySubscriber implements HttpResponse.BodySubscriber<by
             buffer.get(bytes);
             body.writeBytes(bytes);
         }
+
+        // 현재 버퍼 묶음을 소비한 뒤 다음 전송을 요청한다.
         subscription.request(1);
     }
     public void onError(Throwable error) {

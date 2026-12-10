@@ -30,6 +30,7 @@ public class VoiceAiTranslationRetryClient {
 
     @Value("${translacat.voice.ai-retry-timeout-ms:8000}") private long retryTimeoutMs;
 
+    /** 음성 세션·문장과 언어로 AI 재번역을 한 번 요청한다. 반환 실패에는 공급자 메시지 대신 공개 코드와 시간 초과 분류를 쓴다. */
     public AiVoiceTranslationRetryResponse retry(
             String sessionId, Long segmentId, VoiceTranslationRetryContext context) {
         AiVoiceTranslationRetryRequest request = new AiVoiceTranslationRetryRequest(UUID.randomUUID().toString(),
@@ -53,6 +54,7 @@ public class VoiceAiTranslationRetryClient {
                             .bodyToMono(AiVoiceTranslationRetryResponse.class)
                             .block(Duration.ofMillis(retryTimeoutMs));
 
+        // 전송과 역직렬화 후에도 응답이 없을 수 있으므로 결과를 반환하기 전에 누락을 별도 실패로 처리한다.
             if (response == null) {
                 throw retryFailed("AI translation retry returned an empty response.");
             }

@@ -32,15 +32,20 @@ public class JwtFilter extends OncePerRequestFilter {
 
     private final ApplicationContext context;
 
+    /** 기능별 전용 인증을 사용하는 경로에서 이 계정 JWT 필터를 건너뛸지 반환한다. */
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         // Web AI capability는 LL이 검증하고 Chat JWT는 전용 체인이 검증한다. 계정 JWT 키와 혼용하지 않는다.
         String path = request.getServletPath();
         return path.equals("/api/v1/language-learning/web-ai/external/prompt")
-                || path.equals("/api/v1/language-learning/web-ai/external/results") || path.equals("/internal/v1/chat")
+                || path.equals("/api/v1/language-learning/web-ai/external/results")
+                || path.equals("/internal/v1/chat")
                 || path.startsWith("/internal/v1/chat/")
-                || (path.equals("/ws/chat") || path.startsWith("/ws/chat/") || path.equals("/api/v1/chat")
-                        || path.startsWith("/api/v1/chat/") || path.equals("/api/v1/admin/chat")
+                || (path.equals("/ws/chat")
+                        || path.startsWith("/ws/chat/")
+                        || path.equals("/api/v1/chat")
+                        || path.startsWith("/api/v1/chat/")
+                        || path.equals("/api/v1/admin/chat")
                         || path.startsWith("/api/v1/admin/chat/")
                         || path.equals("/api/v1/users/me/chat-language-settings"));
     }

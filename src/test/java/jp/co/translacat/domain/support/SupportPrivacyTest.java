@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class SupportPrivacyTest {
+    // 표시 이름이 null·공백일 때 이메일 대신 공개 ID가 표시되는지 확인한다.
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {" ", "   "})
@@ -29,13 +30,14 @@ class SupportPrivacyTest {
         // 준비
         User user = User.createLocalUser("private@test.invalid", "test", name, Role.USER, "TCAT-PUBLIC");
 
-        // 실행
+        // 표시명 대체를 실제 서비스 DTO에서 계산해 내부 계정 식별자가 드러나지 않는지 검증한다.
         String displayName = SupportUserResponseDto.displayName(user);
 
         // 검증: 공지 작성자 이름에 이메일을 대체 표시하지 않는다.
         assertThat(displayName).isEqualTo("TCAT-PUBLIC");
     }
 
+    // 문의·답변·개인 메시지·수신자·알림 경로에서 실제 필터가 본문과 이메일을 가리고 클라이언트 응답은 전달하는지 검증한다.
     @ParameterizedTest
     @ValueSource(strings = {"/api/v1/support/inquiries", "/api/v1/support/inquiries/1/replies",
                          "/api/v1/support/messages/1", "/api/v1/support/recipients", "/api/v1/support/notifications"})
@@ -52,7 +54,7 @@ class SupportPrivacyTest {
         logger.addAppender(appender);
         logger.setLevel(Level.INFO);
 
-        // 실행
+        // 테스트 appender에서 수집하는 동안 실제 필터를 호출해 응답을 가리지 않는지 확인한다.
         try {
             new ApiLoggingFilter().doFilter(request, response, (req, res) -> {
                 assertThat(req).isSameAs(request);

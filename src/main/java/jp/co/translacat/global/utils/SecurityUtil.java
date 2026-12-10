@@ -46,7 +46,7 @@ public class SecurityUtil {
     }
 
     /**
-     * Keep audit columns bounded without truncating distinct user identities.
+     * 길이 50 이하의 인증 사용자 이름 또는 계정 ID를 기반으로 감사 문자열을 만든다. 둘 다 없으면 예외를 전달한다.
      */
     public static String getAuditorIdentity() {
         UserDetails principal = SecurityUtil.getPrincipal();
@@ -54,6 +54,8 @@ public class SecurityUtil {
         if (username != null && username.length() <= 50) {
             return username;
         }
+
+        // 긴 이름을 잘라 같은 접두사의 사용자가 섞이지 않도록 등록 계정의 안정적인 ID를 사용한다.
         if (principal instanceof UserPrincipal userPrincipal && userPrincipal.getId() != null) {
             return "USER:" + userPrincipal.getId();
         }

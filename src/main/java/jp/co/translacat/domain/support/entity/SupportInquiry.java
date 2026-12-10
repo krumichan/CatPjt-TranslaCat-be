@@ -38,6 +38,7 @@ public class SupportInquiry extends BaseAuditable {
 
     @Column private Long relatedMessageId;
 
+    /** 문의 작성자·본문·분류·선택 개인 메시지 ID를 담아 대기 상태의 엔티티를 만든다. */
     public static SupportInquiry create(
             User user, String title, String content, InquiryCategory category, Long relatedMessageId) {
         SupportInquiry inquiry = new SupportInquiry();
@@ -50,6 +51,7 @@ public class SupportInquiry extends BaseAuditable {
         return inquiry;
     }
 
+    /** 답변수를 올리고 작성자 역할에 따라 ANSWERED 또는 WAITING을 기록한다. 닫힌 문의는 상태 변경 전에 거절한다. */
     public void addReply(boolean admin) {
         // 종료 상태는 답변으로 암묵적으로 바꾸지 않고 명시적인 재개를 요구한다.
         if (status == InquiryStatus.CLOSED) {
@@ -60,6 +62,7 @@ public class SupportInquiry extends BaseAuditable {
         replyCount++;
     }
 
+    /** 문의를 종료하거나 닫힌 문의를 WAITING으로 재개한다. 그 밖의 전환은 업무 오류로 거절한다. */
     public void changeStatus(InquiryStatus requested) {
         // 답변 완료 여부는 답변 작성으로만 변경한다.
         if (requested != InquiryStatus.WAITING && requested != InquiryStatus.CLOSED) {
@@ -70,6 +73,7 @@ public class SupportInquiry extends BaseAuditable {
             throw SupportException.invalid("종료한 문의만 다시 열 수 있습니다.");
         }
 
+        // 요청 상태와 현재 상태를 모두 검사한 후 저장될 상태를 바꾼다.
         status = requested;
     }
 }

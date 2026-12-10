@@ -93,7 +93,7 @@ class BoardRepository {
                 .orElseThrow(BoardException::missing);
     }
 
-    // 상세·수정이 요청된 게시판에 실제로 속한 글을 반환한다.
+    // 게시판 유형·별도 게시판 ID가 일치하는 부모 글만 반환한다. 변경 경로라면 같은 글을 처리하는 쓰기를 잠근다.
     EntryRow post(Forum forum, UUID id, boolean write) {
         if (write) {
             // 글을 변경하는 모든 작업은 해당 글 행을 먼저 잠가 답글 생성·삭제와 직렬화한다.
@@ -107,6 +107,7 @@ class BoardRepository {
                     .orElseThrow(BoardException::missing);
         }
 
+        // 읽기에서는 같은 게시판 소속 조건으로 표시용 필드를 가져온다.
         return jdbc
                 .query(SELECT + " WHERE e.id = ? AND e.board = ? AND e.forum_id <=> ? AND e.parent_id IS NULL",
                         ROW, id.toString(), forum.type().name(), forum.databaseId())
@@ -122,7 +123,7 @@ class BoardRepository {
                 .orElseThrow(BoardException::missing);
     }
 
-    // 글과 댓글에 게시판 ID 및 권한 유형을 함께 기록한다.
+    // 새 글 또는 댓글을 지정한 게시판·작성자·상하위 관계로 저장하고 생성된 UUID를 반환한다.
     UUID insert(Forum forum, long author, UUID root, UUID parent, String title, String body, String password) {
         UUID id = UUID.randomUUID();
 
@@ -145,6 +146,7 @@ class BoardRepository {
                 """, title, body, password, row.id().toString());
     }
 
+    // 글 또는 댓글의 하위 항목과 해당 번역·열람 자료를 정리한다. 호출자는 게시글 쓰기 트랜잭션을 보유한다.
     void delete(EntryRow entry) {
         String id = entry.id().toString();
 
@@ -163,14 +165,17 @@ class BoardRepository {
             deleteReplies(entry.id());
         }
 
+        // 하위 관계를 먼저 정리한 뒤 현재 항목의 파생 자료와 원본 행을 지운다.
         clearDerived(entry.id());
         jdbc.update("DELETE FROM board_entry WHERE id = ?", id);
     }
 
+    // 부모 댓글 아래의 항목을 재귀로 정리한다. 자식 원본을 지우기 전에 하위 노드와 파생 자료부터 제거한다.
     private void deleteReplies(UUID parent) {
         var children =
                 jdbc.queryForList("SELECT id FROM board_entry WHERE parent_id = ?", String.class, parent.toString());
 
+        // 자식 ID를 먼저 읽은 다음 더 아래의 댓글부터 내려가 관계를 정리한다.
         for (String child : children) {
             UUID id = UUID.fromString(child);
             deleteReplies(id);

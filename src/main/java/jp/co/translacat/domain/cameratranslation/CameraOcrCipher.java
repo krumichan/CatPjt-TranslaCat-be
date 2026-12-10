@@ -44,20 +44,23 @@ class CameraOcrCipher {
         return key != null;
     }
 
-    /** 같은 작업에서도 입력과 결과를 별도 용도로 인증한다. */
+    /** 주어진 작업·용도의 평문을 암호화하고 저장용 nonce·인증 태그 포함 봉투를 만든다. 키가 없으면 장애로 처리한다. */
     byte[] seal(UUID jobId, String purpose, byte[] plaintext) {
         byte[] nonce = new byte[NONCE_BYTES];
         random.nextBytes(nonce);
         byte[] ciphertext = apply(Cipher.ENCRYPT_MODE, jobId, purpose, nonce, plaintext);
+
+        // 복호화가 저장된 봉투에서 nonce를 꺼낼 수 있도록 암호문 앞에 고정 길이로 붙인다.
         return ByteBuffer.allocate(nonce.length + ciphertext.length).put(nonce).put(ciphertext).array();
     }
 
-    /** 작업 ID와 용도가 맞는 암호문만 복호화한다. */
+    /** 같은 작업 ID와 용도로 봉인한 데이터만 복호화한다. 빈 봉투나 인증 불일치는 조회 불가로 반환한다. */
     byte[] open(UUID jobId, String purpose, byte[] envelope) {
         if (envelope == null || envelope.length < NONCE_BYTES + TAG_BITS / 8) {
             throw CameraTranslationProblem.unavailable();
         }
 
+        // 길이를 확인한 뒤 nonce를 분리하고 남은 암호문과 태그를 한 번에 인증한다.
         var input = ByteBuffer.wrap(envelope);
         byte[] nonce = new byte[NONCE_BYTES];
         input.get(nonce);
@@ -66,7 +69,7 @@ class CameraOcrCipher {
         return apply(Cipher.DECRYPT_MODE, jobId, purpose, nonce, ciphertext);
     }
 
-    // 잘못된 키나 수정된 데이터의 원문을 응답이나 로그에 남기지 않는다.
+    // 암복호화 모드에서 작업 ID와 용도를 인증에 묶는다. 키·암호문 오류는 원문이 없는 공통 오류로 변환한다.
     private byte[] apply(int operation, UUID jobId, String purpose, byte[] nonce, byte[] input) {
         if (key == null) {
             throw CameraTranslationProblem.unavailable();
@@ -74,6 +77,7 @@ class CameraOcrCipher {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(operation, key, new GCMParameterSpec(TAG_BITS, nonce));
+            // 변환을 시작하기 전에 작업 ID와 입력/결과 용도를 AAD로 전달한다.
             cipher.updateAAD((jobId + ":" + purpose).getBytes(StandardCharsets.US_ASCII));
             return cipher.doFinal(input);
         } catch (GeneralSecurityException failure) {

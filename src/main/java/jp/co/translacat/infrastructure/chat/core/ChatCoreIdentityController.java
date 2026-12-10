@@ -24,6 +24,12 @@ public class ChatCoreIdentityController {
         this.users = users;
     }
 
+    /**
+     * 인증된 CHAT 호출의 대상 계정을 Core 원본에서 조회해 현재 인증 가능 여부를 반환한다.
+     * @param caller 내부 필터가 검증한 대상 사용자 주체
+     * @param request 대상 이메일과 사용자 ID를 담은 JSON 요청
+     * @return 계정의 현재 식별 정보, 또는 형식·주체·계정 불일치에 따른 400·403·404 응답
+     */
     @PostMapping(value = "/internal/v1/chat/identity", consumes = "application/json", produces = "application/json")
     public ResponseEntity<?> identity(@AuthenticationPrincipal ChatCorePrincipal caller, HttpServletRequest request) {
         // 최대 크기를 읽으면서 제한하고 요청 사용자 ID와 서비스 토큰의 주체를 먼저 결합한다.
@@ -36,11 +42,20 @@ public class ChatCoreIdentityController {
         } catch (IOException ignored) {
             return rejected(400);
         }
-        if (caller == null || body == null || !body.isObject() || body.size() != 2 || !body.path("subject").isTextual()
-                || body.path("subject").textValue().isBlank() || body.path("subject").textValue().length() > 320
-                || !body.path("tokenUserId").isIntegralNumber() || !body.path("tokenUserId").canConvertToLong()) {
+
+        // 읽기에 성공한 뒤 필드의 타입과 범위를 검사해야 다음 단계에서 안전하게 값을 꺼낼 수 있다.
+        if (caller == null
+                || body == null
+                || !body.isObject()
+                || body.size() != 2
+                || !body.path("subject").isTextual()
+                || body.path("subject").textValue().isBlank()
+                || body.path("subject").textValue().length() > 320
+                || !body.path("tokenUserId").isIntegralNumber()
+                || !body.path("tokenUserId").canConvertToLong()) {
             return rejected(400);
         }
+        // DB를 조회하기 전에 요청의 사용자 ID를 토큰 주체와 결합한다.
         long userId = body.path("tokenUserId").longValue();
         if (userId <= 0 || userId != caller.userId())
             return rejected(403);
@@ -62,6 +77,7 @@ public class ChatCoreIdentityController {
                         userId, principal.getUsername(), user.get().getAuthority().value(), canAuthenticate));
     }
 
+    // 호출자가 지정한 HTTP 상태에 동일한 공개 오류 코드와 캐시 금지 헤더를 적용한다.
     private static ResponseEntity<?> rejected(int status) {
         return ResponseEntity.status(status)
                 .header("Cache-Control", "no-store")

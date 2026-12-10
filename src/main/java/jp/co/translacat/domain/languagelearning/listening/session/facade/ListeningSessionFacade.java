@@ -64,13 +64,18 @@ public class ListeningSessionFacade {
         return gateway.audio(userId, "/responses/" + responseId + "/audio");
     }
 
+    /**
+     * 사용자와 시도 ID에 녹음 파일과 신고 길이(ms)를 제출하고 LL의 업로드 결과를 받는다.
+     * 파일 읽기가 실패하면 {@code LISTENING_AUDIO_INVALID}로 처리한다. 소유권과 형식은 LL에서 판정한다.
+     */
     public ListeningApiContract.AudioUploadView uploadAudio(
             Long userId, Long attemptId, MultipartFile audio, int durationMs) {
         // 외부 multipart의 바이트·Content-Type·신고 길이를 전달하고 유효성·저장 소유권은 LL이 판정한다.
         try {
             return gateway.post(userId, "/attempts/" + attemptId + "/audio-upload",
-                    Map.of("audioBase64", Base64.getEncoder().encodeToString(audio.getBytes()), "contentType",
-                            audio.getContentType() == null ? "application/octet-stream" : audio.getContentType(),
+                    Map.of(
+                            "audioBase64", Base64.getEncoder().encodeToString(audio.getBytes()),
+                            "contentType", audio.getContentType() == null ? "application/octet-stream" : audio.getContentType(),
                             "durationMs", durationMs),
                     ListeningApiContract.AudioUploadView.class);
         } catch (IOException failure) {

@@ -77,6 +77,7 @@ public class AccountDeletionService {
             Instant now = Instant.now();
             String auditIdentity = user.getEmail();
             store.create(request.operationId(), userId, request.receiptSecret(), auditIdentity, now);
+            store.addRequiredSteps(request.operationId(), remote.requiredFeatureSteps(), now);
             store.consume(proof, now);
             personalData.captureProfileObjects(request.operationId(), userId);
             user.requestDeletion(now);

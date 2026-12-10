@@ -58,12 +58,18 @@ public class VoiceSessionChannel extends BaseAuditable {
         return new VoiceSessionChannel(session, channel, manualSourceLanguage);
     }
 
+    /**
+     * 비어 있는 채널에 현재 소켓 ID를 등록한다. 이전에 실제 스트리밍한 채널은 재연결 횟수도 증가한다.
+     * @param connectionId 새 공개 연결의 식별자
+     * @throws BusinessException 채널이 이미 다른 활성 연결을 갖고 있는 경우
+     */
     public void connecting(String connectionId) {
         if (activeConnectionId != null) {
             throw new BusinessException(
                     "Voice channel already has an active connection.", VoiceErrorCode.CHANNEL_ALREADY_CONNECTED);
         }
 
+        // 동시에 두 소켓을 쓸 수 없음을 확인한 뒤 연결 이력이 있을 때만 재연결을 집계한다.
         if (connectedAt != null) {
             reconnectCount++;
         }
@@ -72,6 +78,11 @@ public class VoiceSessionChannel extends BaseAuditable {
         status = VoiceChannelStatus.CONNECTING;
     }
 
+    /**
+     * 현재 소켓이 준비됐음을 기록하고 이전 연결 종료 시각을 지운다.
+     * @param connectionId 준비를 알린 소켓 ID
+     * @throws BusinessException 현재 활성 연결과 일치하지 않는 경우
+     */
     public void streaming(String connectionId) {
         requireConnection(connectionId);
 
@@ -90,6 +101,11 @@ public class VoiceSessionChannel extends BaseAuditable {
         status = VoiceChannelStatus.STREAMING;
     }
 
+    /**
+     * 현재 소켓의 채널을 재연결 가능 상태로 전환하고 활성 소켓 ID를 비운다.
+     * @param connectionId 재연결 사유가 관측된 현재 소켓 ID
+     * @throws BusinessException 이전 소켓의 늦은 이벤트인 경우
+     */
     public void reconnecting(String connectionId) {
         requireConnection(connectionId);
 
@@ -98,6 +114,11 @@ public class VoiceSessionChannel extends BaseAuditable {
         disconnectedAt = LocalDateTime.now();
     }
 
+    /**
+     * 현재 소켓의 오류 상태와 해제 시각을 기록한다. 해당 소켓 ID를 비워 이후 이벤트가 상태를 다시 바꾸지 못하게 한다.
+     * @param connectionId 오류가 발생한 현재 소켓 ID
+     * @throws BusinessException 현재 활성 연결과 일치하지 않는 경우
+     */
     public void error(String connectionId) {
         requireConnection(connectionId);
 
@@ -106,6 +127,10 @@ public class VoiceSessionChannel extends BaseAuditable {
         disconnectedAt = LocalDateTime.now();
     }
 
+    /**
+     * 현재 활성 소켓의 해제를 기록한다. 확인할 활성 소켓이 없거나 늦게 도착한 이전 소켓 콜백이면 무시한다.
+     * @param connectionId 종료 이벤트를 낸 소켓 ID
+     */
     public void disconnected(String connectionId) {
         if (activeConnectionId == null || !activeConnectionId.equals(connectionId)) {
             return;

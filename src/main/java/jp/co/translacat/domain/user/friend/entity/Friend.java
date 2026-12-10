@@ -85,6 +85,7 @@ public class Friend extends BaseAuditable {
         this.deletedAt = null;
     }
 
+    // 두 사용자의 엔티티와 ID가 모두 있고 서로 다른 경우에만 정규화된 친구 행을 만들 수 있게 한다.
     private static void validateUsers(User user1, User user2) {
         if (user1 == null || user2 == null) {
             throw new BusinessException("친구 관계 사용자를 찾을 수 없습니다.", "USER_NOT_FOUND");

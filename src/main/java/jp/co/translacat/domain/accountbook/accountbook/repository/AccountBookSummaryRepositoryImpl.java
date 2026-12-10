@@ -22,12 +22,18 @@ import static jp.co.translacat.domain.accountbook.transaction.entity.QAccountBoo
 public class AccountBookSummaryRepositoryImpl implements AccountBookSummaryRepositoryCustom {
     private final JPAQueryFactory queryFactory;
 
+    /**
+     * 지정 가계부의 선택한 연·월에 해당하는 수입·지출·잔액과 거래 수를 반환한다.
+     * 조회 권한은 호출자가 먼저 확인한다. 집계가 비어 있으면 금액과 거래 수에 0을 사용한다.
+     */
     @Override
     public AccountBookSummaryResponseDto getSummary(Long accountBookId, Integer year, Integer month) {
+        // 같은 거래 날짜에서 연도·월을 구해 금액과 거래 수에 같은 필터를 적용한다.
         NumberExpression<Integer> transactionYear = QueryDslUtil.yearOf(accountBookTransaction.transactionDate);
 
         NumberExpression<Integer> transactionMonth = QueryDslUtil.monthOf(accountBookTransaction.transactionDate);
 
+        // 거래 유형을 나눠 수입과 지출을 구한 다음 기간에 맞는 전체 거래 수를 확인한다.
         BigDecimal incomeAmount = sumAmountByType(
                 accountBookId, year, month, AccountBookTransactionType.INCOME, transactionYear, transactionMonth);
 
@@ -41,11 +47,13 @@ public class AccountBookSummaryRepositoryImpl implements AccountBookSummaryRepos
                                                 month != null ? transactionMonth.eq(month) : null)
                                         .fetchOne();
 
+        // 거래 유무와 관계없이 기본 표시 통화가 필요하므로 가계부의 통화 정보를 독립적으로 읽는다.
         var currency = queryFactory.select(accountBook.currency.code, accountBook.currency.decimalPlaces)
                                .from(accountBook)
                                .where(accountBook.id.eq(accountBookId))
                                .fetchOne();
 
+        // 거래 결과가 비어 있을 때 0으로 정규화한 뒤 잔액을 계산해 응답 규격을 유지한다.
         BigDecimal normalizedIncomeAmount = ValueUtil.defaultIfNull(incomeAmount, BigDecimal.ZERO);
         BigDecimal normalizedExpenseAmount = ValueUtil.defaultIfNull(expenseAmount, BigDecimal.ZERO);
         Long normalizedTransactionCount = ValueUtil.defaultIfNull(transactionCount, 0L);

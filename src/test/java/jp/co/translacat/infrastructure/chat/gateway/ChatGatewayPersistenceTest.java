@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class ChatGatewayPersistenceTest {
+    // 플래그 값에 관계없이 실제 Hibernate와 Spring Data 등록 정보에 공통 사용자만 유지되는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"missing", "false", "true"})
     void actualHibernateMetadataAndRepositoriesNeverRegisterLegacyChatInAnyMode(String enabled) throws Exception {
@@ -46,6 +47,7 @@ class ChatGatewayPersistenceTest {
         // 실행 / 검증: EntityManagerFactory의 실제 entity metamodel과 Spring Data repository 등록을 함께 검사한다.
         runner.run(context -> {
             assertThat(context).hasNotFailed();
+            // 컨텍스트가 정상일 때 JPA 관리 클래스, 엔티티와 저장소 세 목록을 각각 확인한다.
             var managed = context.getBean(PersistenceManagedTypes.class).getManagedClassNames();
             var entities = context.getBean(EntityManagerFactory.class)
                                    .getMetamodel()
@@ -61,6 +63,8 @@ class ChatGatewayPersistenceTest {
             repositories.forEach(
                     domainType -> assertThat(domainType.getName()).doesNotStartWith("jp.co.translacat.domain.chat."));
         });
+
+        // 메타데이터와 등록 목록 검사만 수행했는지 JDBC 직접 호출 여부로 확인한다.
         verify(dataSource, never()).getConnection();
     }
 

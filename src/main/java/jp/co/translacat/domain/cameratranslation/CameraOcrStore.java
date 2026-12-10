@@ -43,10 +43,12 @@ class CameraOcrStore {
                 """, HEADER, owner, jobId.toString(), time(now)).stream().findFirst();
     }
 
-    /** 접수 경쟁을 직렬화한 호출자가 시간당이 아닌 짧은 구간의 한도를 확인한다. */
+    /** 같은 계정의 접수를 직렬화한 호출자가 최근 60초 접수 수와 현재 유효한 활성 작업 수를 검사한다. */
     boolean canEnqueue(long owner, Instant now) {
         Integer recent = jdbc.queryForObject("select count(*) from camera_ocr_job where owner_id=? and created_at>?",
                 Integer.class, owner, time(now.minusSeconds(60)));
+
+        // 최근 접수량과 달리 동시 작업량에는 기한 안의 대기·실행 작업만 포함한다.
         Integer active = jdbc.queryForObject("""
                 select count(*) from camera_ocr_job where owner_id=? and state in ('QUEUED','RUNNING') and deadline_at>?
                 """, Integer.class, owner, time(now));
@@ -125,7 +127,7 @@ class CameraOcrStore {
                 claim.token().toString(), time(now), time(now));
     }
 
-    /** 실행 기한과 조회 기한을 정리하고 아직 설치되지 않은 스키마는 건너뛴다. */
+    /** 기한·임대를 잃은 작업의 암호문을 제거하고 조회가 만료된 행을 삭제한다. 테이블이 없을 때만 false를 반환한다. */
     boolean expireIfProvisioned(Instant now) {
         try {
             jdbc.update("""
@@ -134,6 +136,8 @@ class CameraOcrStore {
                     where state in ('QUEUED','RUNNING') and (deadline_at<=?
                         or (state='RUNNING' and attempt>=2 and lease_until<=?))
                     """, time(now), time(now));
+
+            // 실행이 끝나도 조회 기한까지 실패 상태를 남긴다. 조회 수명까지 끝난 행만 통째로 삭제한다.
             jdbc.update("delete from camera_ocr_job where expires_at<=?", time(now));
             return true;
         } catch (BadSqlGrammarException failure) {
@@ -149,7 +153,7 @@ class CameraOcrStore {
         jdbc.update("delete from camera_ocr_job where owner_id=?", owner);
     }
 
-    /** 미설치와 설치 상태를 구분하고, 불완전한 스키마나 DB 실패는 그대로 보고한다. */
+    /** 행을 가져오지 않고 정리에 필요한 전체 컬럼을 검사한다. 테이블이 없으면 false이며 권한·컬럼 오류는 전파한다. */
     boolean provisioned() {
         try {
             jdbc.queryForList("""

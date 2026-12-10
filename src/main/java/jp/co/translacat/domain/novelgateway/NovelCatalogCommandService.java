@@ -11,11 +11,11 @@ public class NovelCatalogCommandService {
     private final NovelEmbeddedService embedded;
     private final NovelCatalogSourceAdapter source;
 
+    /** 플랫폼을 먼저 검증하고 선택한 카탈로그 writer로 최초 요청을 보낸다. */
     public JsonNode start(long actor, String platform, NovelCatalogRequest request) {
         NovelCatalogRequest.platform(platform);
-        // FE가 제공한 원문을 믿지 않는다. 제한된 공개 원문 adapter의 결과만 내부 기능에 전달한다.
-        JsonNode raw = source.fetch(platform, request);
-        return embedded.catalogStart(actor, platform, request, raw);
+        // 내장 writer만 Core의 원문 adapter를 사용한다. Go는 자신의 원문 포트를 사용한다.
+        return embedded.catalogStart(actor, platform, request, () -> source.fetch(platform, request));
     }
     public JsonNode retry(long actor, String platform, String id, String item, NovelCatalogRequest.Retry request) {
         return embedded.catalogRetry(actor, platform, id, item, request);

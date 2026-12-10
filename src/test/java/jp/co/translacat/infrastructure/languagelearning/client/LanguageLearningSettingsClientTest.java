@@ -32,6 +32,7 @@ class LanguageLearningSettingsClientTest {
     private MockRestServiceServer server;
     private LanguageLearningSettingsClient client;
 
+    // 합성 키·고정 시계·HTTP 대역으로 각 설정 테스트에 독립적인 전송을 구성한다.
     @BeforeEach
     void setUp() {
         byte[] key = new byte[32];
@@ -48,6 +49,7 @@ class LanguageLearningSettingsClientTest {
                 restClient, jwtProvider, new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules());
     }
 
+    // 내부 토큰이 붙은 GET으로 설정을 읽고 활성·예약 설명 언어 및 듣기 기본값을 외부 DTO로 변환하는지 확인한다.
     @Test
     void getUserSettingsUsesInternalBearerTokenAndMapsBody() {
         // 준비: 설명 언어와 다음 학습일에 적용할 설명 언어를 구분해 전달한다.
@@ -70,6 +72,7 @@ class LanguageLearningSettingsClientTest {
         server.verify();
     }
 
+    // 기존 설명 언어 없는 설정 변경 요청이 문장 수와 듣기 유형을 같은 필드명으로 PATCH하는지 확인한다.
     @Test
     void patchSerializesExistingExternalRequestContract() {
         // 준비: 설명 언어가 없는 기존 요청도 기존 필드와 함께 전달된다.
@@ -88,6 +91,7 @@ class LanguageLearningSettingsClientTest {
         server.verify();
     }
 
+    // 설명 언어만 변경하는 PATCH에서 원문·학습 언어 필드를 보내지 않고 예약값은 LL 응답을 따르는지 확인한다.
     @Test
     void patchForwardsFeedbackLanguageWithoutChangingTheLearningPair() {
         // 준비: 설명 언어만 변경할 때 원문·학습 언어는 지정하지 않는다.
@@ -108,6 +112,7 @@ class LanguageLearningSettingsClientTest {
         server.verify();
     }
 
+    // 지원 언어쌍 여섯 개를 각각 설정 PATCH로 보내 원문·학습 언어의 순서와 독립된 설명 언어를 확인한다.
     @ParameterizedTest
     @CsvSource({"ko, ja", "ja, ko", "ko, en", "en, ko", "ja, en", "en, ja"})
     void patchPreservesAllSupportedLearningPairsAcrossTheLlBoundary(String origin, String learning) {
@@ -134,6 +139,7 @@ class LanguageLearningSettingsClientTest {
         server.verify();
     }
 
+    // 이전 브라우저 JSON에 설명 언어가 없으면 요청 DTO도 그 값을 미지정으로 유지하는지 확인한다.
     @Test
     void legacyJsonRequestKeepsFeedbackLanguageUnspecified() throws Exception {
         // 준비: 기존 FE의 설명 언어 없는 요청 형태를 사용한다.
@@ -150,6 +156,7 @@ class LanguageLearningSettingsClientTest {
         assertEquals("ja", request.learningLanguage());
     }
 
+    // 구버전 LL 응답의 설명 언어 누락은 원문 언어로 보완하고 예약 설명과 듣기 음성은 null로 유지해야 한다.
     @Test
     void olderLlResponseUsesOriginLanguageForMissingFeedbackFields() {
         // 준비: LL 순차 배포 중 이전 계약의 응답을 받는다.
@@ -168,6 +175,7 @@ class LanguageLearningSettingsClientTest {
         server.verify();
     }
 
+    // 원격 설정 실패의 HTTP 상태와 코드·사용자 문구가 기존 서비스 예외에 유지되는지 확인한다.
     @Test
     void ktorErrorContractIsPreserved() {
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/settings"))
@@ -175,6 +183,8 @@ class LanguageLearningSettingsClientTest {
                                 {"code":"SETTING_NOT_CONFIGURED","message":"설정값을 확인해 주세요."}
                                 """));
 
+
+        // 모의 응답을 설정한 뒤 한 번의 호출에서 상태·코드·문구를 함께 대조한다.
         LanguageLearningServiceException error =
                 assertThrows(LanguageLearningServiceException.class, () -> client.getUserSettings(123L));
 
@@ -184,6 +194,7 @@ class LanguageLearningSettingsClientTest {
         server.verify();
     }
 
+    // 필수 일일 문장 수가 빠진 설정 응답은 기본값으로 보완하지 않고 계약 오류로 처리돼야 한다.
     @Test
     void missingRequiredNumericFieldIsNotSilentlyDefaulted() {
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/settings"))
@@ -193,6 +204,7 @@ class LanguageLearningSettingsClientTest {
         server.verify();
     }
 
+    // 듣기 정책은 서비스 전용 경로와 범위의 토큰으로 읽고 계정 역할을 전송하지 않아야 한다.
     @Test
     void serviceReadUsesItsOwnPathAndTokenPurpose() {
         // 준비: 현재 외부 Listening 정책 조회가 서비스 인증 경로를 계속 사용한다.
@@ -226,6 +238,7 @@ class LanguageLearningSettingsClientTest {
         server.verify();
     }
 
+    // 설정 조회에서 LL이 503을 반환하면 같은 상태로 종료하고 자동으로 다시 읽지 않는지 확인한다.
     @Test
     void serverFailureIsNotAutomaticallyRetried() {
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/settings"))
@@ -237,6 +250,7 @@ class LanguageLearningSettingsClientTest {
         server.verify();
     }
 
+    // 활성 언어와 예약 설명 언어, 기본 활동 유형과 범위를 포함한 유효한 설정 JSON을 반환한다.
     private String userResponseJson() {
         return """
                 {

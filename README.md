@@ -435,3 +435,9 @@ Dockerfileは`sudachi/system_full.dic`をimageへコピーします。提供ZIP�
 | 영수증 413 또는 등록 거절 / レシート413・登録拒否 | 10MB/12MB multipart 상한과 AI 파일 상한·검토 revision·통화/금액을 구분 확인<br/>10MB/12MB multipart上限、AIファイル上限、確認revision、通貨/金額を区別して確認 |
 | 소설 404 / 小説404 | 관리자 권한과 보안 은닉 응답 확인<br/>管理者権限とセキュリティ上の隠蔽応答を確認 |
 | Docker 사전 복사 실패 / Docker辞書コピー失敗 | `sudachi/system_full.dic` 실제 build context 확인<br/>`sudachi/system_full.dic`の実build contextを確認 |
+
+## 서버 이전 준비
+
+Spring Boot Core는 계정, 세션, 공개 진입점과 계정 탈퇴 작업을 담당합니다. 문서, 캡처, 단어장, 가계부, 웹툰, 소설은 자기 저장소와 실행 설정을 사용합니다. 운영 전환 전에 이전 브랜치의 경로별 호환성과 삭제 완료 응답을 검증합니다.
+
+[서비스 저장소와 공통 개발 문서](https://github.com/KrumiChan/CatPjt-TranslaCat-docs)

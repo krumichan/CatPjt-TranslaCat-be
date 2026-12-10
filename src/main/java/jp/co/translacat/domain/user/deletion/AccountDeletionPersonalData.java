@@ -124,6 +124,12 @@ public class AccountDeletionPersonalData {
         return complete;
     }
 
+    /**
+     * 해당 탈퇴 작업의 프로필 객체를 정리하고 접수 후 보호 시간이 지나면 계정 경로를 다시 검사한다.
+     *
+     * @param operationId Core가 접수한 탈퇴 작업 ID
+     * @return 객체와 쓰기 기록이 모두 정리됐으면 true, 아직 확인할 내용이 있으면 false
+     */
     public boolean cleanObjects(String operationId) {
         // BE_DATA가 객체 키를 추가할 수 있으므로 그 단계 완료 이전에는 객체 단계를 확정하지 않는다.
         if (jdbc.queryForObject(
@@ -134,9 +140,13 @@ public class AccountDeletionPersonalData {
         ImageStoragePort objects = storage.getIfAvailable();
         if (objects == null)
             return false;
-        var row = jdbc.queryForMap(
-                "select user_id,requested_at from account_deletion_operation where operation_id=?", operationId);
-        long userId = ((Number) row.get("user_id")).longValue();
+
+        // 접수 저장소와 같은 JDBC 읽기로 DATETIME을 Instant로 해석해 보호 시간을 비교한다.
+        ProfileCleanupTarget target = jdbc.queryForObject(
+                "select user_id,requested_at from account_deletion_operation where operation_id=?",
+                (row, index) -> new ProfileCleanupTarget(row.getLong("user_id"),
+                        row.getTimestamp("requested_at").toInstant()), operationId);
+        long userId = target.userId();
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
         for (String key : jdbc.queryForList(
                      "select object_key from account_deletion_object where operation_id=? and completed=false limit 100",
@@ -155,9 +165,9 @@ public class AccountDeletionPersonalData {
                     Long.class, operationId)
                 != 0)
             return false;
-        Instant requested = ((Timestamp) row.get("requested_at")).toInstant();
+
         // 접수 전 시작한 저장 요청의 최대 client deadline 이후 한 번 더 계정 prefix 전체를 확인한다.
-        if (Instant.now().isBefore(requested.plusSeconds(45)) || System.nanoTime() >= deadline)
+        if (Instant.now().isBefore(target.requestedAtUtc().plusSeconds(45)) || System.nanoTime() >= deadline)
             return false;
         boolean empty = objects.deleteUserProfileObjects(userId);
         // 불명확한 외부 PUT은 삭제 후에도 늦게 완료될 수 있다. 객체가 지금 없다는 사실만으로 완료하지 않는다.
@@ -169,6 +179,8 @@ public class AccountDeletionPersonalData {
         jdbc.update("delete from profile_object_write where user_id=? and state='ACKNOWLEDGED'", userId);
         return true;
     }
+
+    private record ProfileCleanupTarget(long userId, Instant requestedAtUtc) {}
 
     private void cleanSupport(long userId) {
         execute("support_notification", "delete from support_notification where recipient_id=?", userId);

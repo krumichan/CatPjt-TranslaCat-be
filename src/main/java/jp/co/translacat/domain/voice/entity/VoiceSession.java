@@ -89,6 +89,10 @@ public class VoiceSession extends BaseAuditable {
         this.title = title.trim();
     }
 
+    /**
+     * 열린 세션의 연결 상태를 모드별 채널 요구 수에 맞춰 갱신한다. 종료를 시작했거나 끝난 세션은 바꾸지 않는다.
+     * @param streamingChannels 현재 스트리밍 중인 채널 수
+     */
     public void updateConnectivity(int streamingChannels) {
         if (!status.isOpen()) {
             return;
@@ -96,6 +100,7 @@ public class VoiceSession extends BaseAuditable {
 
         int requiredChannelCount = mode.allowedChannels().size();
 
+        // 필수 채널이 모두 준비된 상태를 먼저 판정한다. 시작한 이력이 있으면 일시적 채널 감소는 초기 상태로 되돌리지 않는다.
         if (streamingChannels >= requiredChannelCount) {
             status = VoiceSessionStatus.ACTIVE;
             markStarted();
@@ -111,6 +116,10 @@ public class VoiceSession extends BaseAuditable {
         status = VoiceSessionStatus.CREATED;
     }
 
+    /**
+     * 열린 세션을 종료 처리 중으로 바꾸고 시작 시각을 기록한다. 이미 처리 중이면 기존 시각을 보존한다.
+     * @throws BusinessException 열린 상태도 종료 처리 중도 아닌 경우
+     */
     public void startCompleting() {
         if (status == VoiceSessionStatus.COMPLETING) {
             return;
@@ -125,6 +134,10 @@ public class VoiceSession extends BaseAuditable {
         completingAt = LocalDateTime.now();
     }
 
+    /**
+     * 종료 처리 중인 세션을 완료로 확정하고 완료 시각을 저장한다. 중복 완료는 기존 상태를 유지한다.
+     * @throws BusinessException 종료 처리가 시작되지 않은 경우
+     */
     public void complete() {
         if (status == VoiceSessionStatus.COMPLETED) {
             return;
@@ -138,6 +151,9 @@ public class VoiceSession extends BaseAuditable {
         completedAt = LocalDateTime.now();
     }
 
+    /**
+     * 아직 완료 또는 실패로 확정되지 않은 세션만 실패로 바꾸고 종료 시각을 남긴다.
+     */
     public void fail() {
         if (status == VoiceSessionStatus.COMPLETED || status == VoiceSessionStatus.FAILED) {
             return;

@@ -31,13 +31,17 @@ class LanguageLearningWebAiClientTest {
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     private final LanguageLearningWebAiClient client = client();
 
+    // HTTP 대역과 합성 키로 실제 서명·직렬화를 검증할 수 있는 Web AI 클라이언트를 만든다.
     private LanguageLearningWebAiClient client() {
         var properties = new LanguageLearningClientProperties();
         properties.getInternalJwt().setSecretBase64(Base64.getEncoder().encodeToString(KEY));
+
+        // 테스트 키를 설정한 후 모의 HTTP 전송과 사용 중인 JSON 매퍼를 연결한다.
         return new LanguageLearningWebAiClient(
                 builder.build(), new LanguageLearningInternalJwtProvider(properties, Clock.systemUTC()), json);
     }
 
+    // Web AI 계획 목록은 내부 토큰에 인증 계정 주체와 토큰 목적을 담고 기존 목록 응답을 유지해야 한다.
     @Test
     void planListUsesAccountIdentityInInternalJwt() {
         // 준비: 요청 query가 아닌 인증된 소유자를 내부 JWT에 결합한다.
@@ -78,6 +82,7 @@ class LanguageLearningWebAiClientTest {
     /** 手動生成の要求には認証済み学習者の ID だけを結び付ける。 */
     @Test
     void manualPracticePostUsesTheOwnerIdentity() {
+        // 本文を空の JSON に固定し、依頼者の ID とユーザー権限が認証ヘッダーに載ることを確認する。
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/auto-practice/manual"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(content().json("{}", true))
@@ -88,6 +93,7 @@ class LanguageLearningWebAiClientTest {
                 })
                 .andRespond(withSuccess("{\"jobs\":[{\"id\":7}]}", MediaType.APPLICATION_JSON));
 
+        // 送信契約を設定したうえで手動生成を一度呼び出し、返された予約 ID を確認する。
         assertThat(client.preparePracticeManually(123L).path("jobs").get(0).path("id").asInt()).isEqualTo(7);
         server.verify();
     }
@@ -95,6 +101,7 @@ class LanguageLearningWebAiClientTest {
     /** 公開済みの出題を開始するとき、認証済み学習者と予約 ID を一緒に転送する。 */
     @Test
     void preparedSpeakingStartPostsOnlyTheOwnerAndAssignment() {
+        // 予約 ID は URL に置き、本文の代わりに認証ヘッダーの主体と権限を照合する。
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/auto-practice/jobs/27/start"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(content().json("{}", true))
@@ -105,6 +112,7 @@ class LanguageLearningWebAiClientTest {
                 })
                 .andRespond(withSuccess("{\"sessionId\":42}", MediaType.APPLICATION_JSON));
 
+        // 開始に成功した予約から、既存の会話セッション ID が返ることを確認する。
         assertThat(client.startPreparedSpeaking(123L, 27).path("sessionId").asLong()).isEqualTo(42L);
         server.verify();
     }
@@ -112,6 +120,7 @@ class LanguageLearningWebAiClientTest {
     /** 再準備は既存の予約 ID とログイン中の学習者だけを LL に送る。 */
     @Test
     void retryingAnUnlinkedReservationForwardsOwnerAndAcceptsNoContent() {
+        // 既存の予約と学習者だけで再準備できることを、空の要求本文と 204 応答で確認する。
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/auto-practice/jobs/27/retry"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(content().string(""))
@@ -122,6 +131,7 @@ class LanguageLearningWebAiClientTest {
                 })
                 .andRespond(withStatus(HttpStatus.NO_CONTENT));
 
+        // 対象予約を明示的に一回だけ再準備し、本文のない応答で完了することを確かめる。
         client.retryAutoPractice(123L, 27);
         server.verify();
     }
@@ -146,6 +156,7 @@ class LanguageLearningWebAiClientTest {
         server.verify();
     }
 
+    // 외부 프롬프트 호출은 서비스 인증과 계획 토큰을 다른 헤더로 전달하고 실행 키를 본문에서 보존해야 한다.
     @Test
     void externalPromptSeparatesServiceIdentityFromPlanCapability() throws Exception {
         // 준비
@@ -172,6 +183,7 @@ class LanguageLearningWebAiClientTest {
         server.verify();
     }
 
+    // 수동 결과 가져오기에서 표와 일본어가 든 원문 마크다운과 문항별 답안 배열이 그대로 돌아오는지 확인한다.
     @Test
     void manualImportPreservesOriginalMarkdownAndDetailedFeedback() throws Exception {
         // 준비: 표·일본어·줄바꿈을 재해석하거나 점수만 추출하지 않는다.
@@ -179,6 +191,8 @@ class LanguageLearningWebAiClientTest {
                 {"runId":"run-1","submissionId":"answer-1","originalFeedbackMarkdown":"## 해설\\n|원문|교정|\\n|特定な|特定の|",
                  "items":[{"itemId":"q1","externalScore":90,"answerText":"日本語の回答"}]}
                 """);
+
+        // 공개 저장 ID만 추가한 응답을 구성해 마크다운이나 답안 배열의 변화가 있는지 비교한다.
         var response = body.deepCopy();
         ((com.fasterxml.jackson.databind.node.ObjectNode) response).put("id", "result-1");
         server.expect(requestTo(ROOT + "/results"))
@@ -194,6 +208,7 @@ class LanguageLearningWebAiClientTest {
         server.verify();
     }
 
+    // 폐기된 계획의 결과 접수는 401과 폐기 코드를 유지하고 다른 요청을 보내지 않는지 확인한다.
     @Test
     void capabilityRejectionKeepsUnauthorizedAndDoesNotRetry() throws Exception {
         // 준비
@@ -212,6 +227,7 @@ class LanguageLearningWebAiClientTest {
         server.verify();
     }
 
+    // 연결 폐기 DELETE가 204이면 비어 있는 응답에 추가 JSON을 요구하지 않는지 확인한다.
     @Test
     void deleteAcceptsEmptyNoContent() {
         // 준비
@@ -226,6 +242,7 @@ class LanguageLearningWebAiClientTest {
         server.verify();
     }
 
+    // 잘못된 목록 배열과 리다이렉트 응답을 모두 성공 객체 대신 계약 오류로 다루는지 확인한다.
     @Test
     void malformedSuccessAndRedirectAreContractFailures() {
         // 준비
@@ -242,6 +259,7 @@ class LanguageLearningWebAiClientTest {
         server.verify();
     }
 
+    // 잘못된 실행 식별자를 원격 조회 전에 400으로 거부하는지 확인한다.
     @Test
     void unsafePathIsRejectedBeforeNetworkCall() {
         // 준비 / 실행
@@ -252,6 +270,7 @@ class LanguageLearningWebAiClientTest {
         server.verify();
     }
 
+    // 모의 원격 요청의 Authorization 헤더에서 토큰을 읽고 합성 키로 서명을 검증한 클레임을 반환한다.
     private Claims claims(String authorization) {
         return Jwts.parser()
                 .verifyWith(Keys.hmacShaKeyFor(KEY))

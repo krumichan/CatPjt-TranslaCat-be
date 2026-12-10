@@ -11,6 +11,13 @@ public final class TranslationLengthPolicy {
     private TranslationLengthPolicy() {
     }
 
+    /**
+     * 원문의 대상 문자 수에 맞춰 계획·저장 키가 함께 사용할 번역 정책을 확정한다.
+     * @param source 번역 대상 수를 계산할 원문 버전
+     * @param base 호출부가 선택한 기본 실행 옵션
+     * @return 원문 리비전과 대상량을 포함한 불변 정책 결정
+     * @throws NovelProblem 자동 선택 정책의 필수 실행 조건이 맞지 않을 때
+     */
     public static Resolution resolve(SourceEpisode source, TranslationOptions base) {
         int size =
                 source.segments().stream().mapToInt(segment -> SourceText.eligibleCodePoints(segment.plainJa())).sum();
@@ -32,6 +39,8 @@ public final class TranslationLengthPolicy {
         // 1000은 검증 후보의 명시 경계다. 경계 주변의 번역 품질을 실측한 최적값이라는 뜻은 아니다.
         boolean shortSource = size <= 1000;
         int requested = shortSource ? 2 : 8;
+
+        // 길이 구간을 결정한 뒤 작업 수와 동시성만 바꾼 옵션을 만들어 동일한 리비전에 연결한다.
         var options = new TranslationOptions(requested, requested, base.strategy(), base.context(),
                 base.maxOutputTokens(), base.profileIdentity(), base.responseShape(), base.segmentationPolicy(),
                 base.validationPolicy(), base.annotationPolicy(), base.lengthPolicy());

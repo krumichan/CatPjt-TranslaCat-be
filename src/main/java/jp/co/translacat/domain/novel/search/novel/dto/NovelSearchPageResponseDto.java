@@ -14,6 +14,9 @@ public class NovelSearchPageResponseDto {
     private PageNumberResponseDto pageInfo;
     private List<NovelSearchResponseDto> novels;
 
+    /**
+     * 페이지 이동 정보와 수집 순서를 보존한 검색 결과 목록으로 응답을 구성한다.
+     */
     public static NovelSearchPageResponseDto of(PageNumberContext pageNumberContext, List<NovelContext> novelContexts) {
         NovelSearchPageResponseDto response = new NovelSearchPageResponseDto();
         response.setPageInfo(PageNumberResponseDto.of(pageNumberContext));

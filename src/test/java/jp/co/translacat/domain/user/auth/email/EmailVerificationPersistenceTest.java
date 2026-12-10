@@ -85,6 +85,7 @@ class EmailVerificationPersistenceTest {
     @Autowired MutableClock clock;
     TransactionTemplate tx;
 
+    // 고정 시계와 모의 메일을 초기화한 뒤 새 예약이 사용할 빈 일일 한도 행을 DB에 커밋한다.
     @BeforeEach
     void prepare() {
         tx = new TransactionTemplate(manager);
@@ -93,15 +94,19 @@ class EmailVerificationPersistenceTest {
         sender.fail = false;
         sender.configured = true;
         sender.calledInsideTransaction = false;
+
+        // 앞선 테스트의 발송 기록을 지우고 독립 발송 트랜잭션이 읽을 전역 quota 행을 다시 만든다.
         tx.executeWithoutResult(status -> {
             challenges.deleteAllInBatch();
             quotas.deleteAllInBatch();
             users.deleteAllInBatch();
-            jdbc.update("insert into auth_email_quota (id, quota_date, reserved_count) values (1, ?, 0)",
+            jdbc.update(
+                    "insert into auth_email_quota (id, quota_date, reserved_count) values (1, ?, 0)",
                     java.sql.Date.valueOf("2026-10-11"));
         });
     }
 
+    // 상위 트랜잭션 안에서 요청해도 메일은 그 밖에서 발송하고 원문은 저장하지 않으며 코드와 증명은 각각 한 번 쓰는지 검증한다.
     @Test
     void sendsOutsideTransactionAndStoresOnlyHashesWithSingleUseCodeAndProof() {
         // 준비 및 실행: 상위 트랜잭션이 있어도 SMTP 구간에는 DB 트랜잭션이 없다.
@@ -129,6 +134,7 @@ class EmailVerificationPersistenceTest {
         assertInvalidProof(() -> consumeRegistration(verified.verificationToken(), EMAIL));
     }
 
+    // 오답 응답의 트랜잭션이 시도 횟수를 유지하고 다섯 번째 실패 뒤 정답도 거부하는지 검증한다.
     @Test
     void wrongCodeAttemptsAreCommittedEvenWhenRequestFails() {
         // 준비
@@ -149,6 +155,7 @@ class EmailVerificationPersistenceTest {
                         error -> assertThat(error.getErrorCode()).isEqualTo("AUTH_EMAIL_CODE_ATTEMPTS_EXCEEDED"));
     }
 
+    // 이메일·목적·소유자가 증명과 일치해야 하며 계정 갱신 실패는 증명 소비까지 롤백하는지 검증한다.
     @Test
     void proofIsBoundToEmailPurposeAndUserAndConsumptionRollsBackWithAccountWrite() {
         // 준비
@@ -156,14 +163,10 @@ class EmailVerificationPersistenceTest {
 
         // 실행 및 검증: 다른 이메일/목적/사용자는 증명을 소비할 수 없다.
         assertInvalidProof(() -> consumeRegistration(proof, "other@example.com"));
-        assertInvalidProof(
-                ()
-                        -> tx.executeWithoutResult(
-                                status -> service.consume(proof, EMAIL, EmailVerificationPurpose.ADD_PASSWORD, null)));
-        assertInvalidProof(
-                ()
-                        -> tx.executeWithoutResult(
-                                status -> service.consume(proof, EMAIL, EmailVerificationPurpose.REGISTER, 1L)));
+        assertInvalidProof(() -> tx.executeWithoutResult(
+                status -> service.consume(proof, EMAIL, EmailVerificationPurpose.ADD_PASSWORD, null)));
+        assertInvalidProof(() -> tx.executeWithoutResult(
+                status -> service.consume(proof, EMAIL, EmailVerificationPurpose.REGISTER, 1L)));
 
         // 실행: 계정 저장 실패를 같은 트랜잭션의 예외로 재현한다.
         assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
@@ -175,6 +178,7 @@ class EmailVerificationPersistenceTest {
         consumeRegistration(proof, EMAIL);
     }
 
+    // 비밀번호 추가 증명이 다른 사용자나 가입에 쓰이지 않고 대상 계정에만 소비되는지 검증한다.
     @Test
     void passwordAdditionProofCannotBeUsedForAnotherUserOrRegistration() {
         // 준비
@@ -186,10 +190,10 @@ class EmailVerificationPersistenceTest {
 
         // 실행 및 검증
         assertInvalidProof(() -> consumeRegistration(proof, EMAIL));
-        assertInvalidProof(()
-                                   -> tx.executeWithoutResult(status
-                                           -> service.consume(proof, EMAIL, EmailVerificationPurpose.ADD_PASSWORD,
-                                                   user.getId() + 1)));
+        assertInvalidProof(() -> tx.executeWithoutResult(
+                status -> service.consume(proof, EMAIL, EmailVerificationPurpose.ADD_PASSWORD, user.getId() + 1)));
+
+        // 잘못된 목적과 소유자 요청을 거절한 뒤 실제 소유자가 같은 증명을 쓸 수 있는지 확인한다.
         tx.executeWithoutResult(
                 status -> service.consume(proof, EMAIL, EmailVerificationPurpose.ADD_PASSWORD, user.getId()));
         assertThatThrownBy(() -> service.sendRegistration(EMAIL))
@@ -197,6 +201,7 @@ class EmailVerificationPersistenceTest {
                         error -> assertThat(error.getErrorCode()).isEqualTo("AUTH_EMAIL_ALREADY_REGISTERED"));
     }
 
+    // 발송 코드와 검증 증명을 각각 준비한 뒤 정확히 만료 시각에 사용이 거부되는지 검증한다.
     @Test
     void expiredCodeAndExpiredProofAreRejectedAtDeadline() {
         // 준비
@@ -214,6 +219,7 @@ class EmailVerificationPersistenceTest {
         assertInvalidProof(() -> consumeRegistration(proof, "proof@example.com"));
     }
 
+    // 재발송이 기존 코드와 앞서 발급된 증명을 폐기하고 마지막 코드만 사용하는지 검증한다.
     @Test
     void resendInvalidatesPreviousCodeAndPreviouslyIssuedProof() {
         // 준비: 이미 확인한 증명도 재발송 시 폐기한다.
@@ -233,6 +239,7 @@ class EmailVerificationPersistenceTest {
         assertThat(service.verify(latest.challengeId(), sender.codes.get(EMAIL)).verificationToken()).isNotBlank();
     }
 
+    // 메일 전송 오류 응답 뒤에 실패 상태·예약 카운터·재전송 제한이 남는지 검증한다.
     @Test
     void smtpFailurePreservesQuotaAndCannotProduceAUsableChallenge() {
         // 준비
@@ -254,6 +261,7 @@ class EmailVerificationPersistenceTest {
                         error -> assertThat(error.getErrorCode()).isEqualTo("AUTH_EMAIL_RESEND_TOO_SOON"));
     }
 
+    // 바로 재발송할 때는 대기 시간으로, 성공 다섯 건 뒤에는 시간당 한도로 응답하는지 검증한다.
     @Test
     void resendCooldownAndHourlyLimitApplyAcrossChallengeStates() {
         // 준비 및 실행
@@ -275,6 +283,7 @@ class EmailVerificationPersistenceTest {
         assertThat(quotas.findById(1L).orElseThrow().getReservedCount()).isEqualTo(5);
     }
 
+    // 비밀 설정·메일 활성화·일일 한도 행이 각각 없을 때 코드 저장이나 메일 발송 없이 종료하는지 검증한다.
     @Test
     void missingSecretMailConfigurationOrQuotaSeedFailsClosed() {
         // 준비: 설정되지 않은 독립 서비스도 동일 저장소를 사용한다.
@@ -292,6 +301,7 @@ class EmailVerificationPersistenceTest {
         assertThat(sender.codes).isEmpty();
     }
 
+    // 하루 한 건이 남은 상태에서 두 주소의 예약을 경쟁시켜 한 건만 발송되는지 검증한다.
     @Test
     void concurrentSendReservationsCannotExceedGlobalDailyLimit() throws Exception {
         // 준비: 마지막 한 건만 남은 상태에서 서로 다른 이메일이 경쟁한다.
@@ -307,6 +317,7 @@ class EmailVerificationPersistenceTest {
         assertThat(sender.codes).hasSize(1);
     }
 
+    // 같은 가입 증명을 동시에 사용한 두 호출 중 한 건만 소비 상태를 기록하는지 검증한다.
     @Test
     void concurrentProofConsumptionSucceedsOnlyOnce() throws Exception {
         // 준비
@@ -319,6 +330,7 @@ class EmailVerificationPersistenceTest {
         assertThat(results).containsExactlyInAnyOrder("consumed", "AUTH_EMAIL_VERIFICATION_INVALID");
     }
 
+    // UTC 날짜가 바뀐 첫 예약이 이미 찬 전날 카운터를 초기화하는지 검증한다.
     @Test
     void quotaResetsOnNewUtcDay() {
         // 준비
@@ -333,6 +345,7 @@ class EmailVerificationPersistenceTest {
         assertThat(quotas.findById(1L).orElseThrow().getQuotaDate()).hasToString("2026-10-12");
     }
 
+    // 이전 날짜를 기준으로 시작한 늦은 예약이 현재 날짜 카운터를 이전 값으로 바꾸지 않는지 검증한다.
     @Test
     void delayedPreviousDayReservationCannotResetNewDayQuota() {
         // 준비: 새 날짜 요청이 먼저 잠금을 얻어 한도를 사용한 뒤 이전 날짜 요청이 도착한다.
@@ -387,6 +400,7 @@ class EmailVerificationPersistenceTest {
         }
     }
 
+    // 두 작업을 함께 시작하고 각 결과를 제출 순서대로 반환한다. 대기 제한·작업 오류를 호출자에게 전파한다.
     private List<String> concurrent(Callable<String> first, Callable<String> second) throws Exception {
         CountDownLatch start = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
@@ -399,6 +413,8 @@ class EmailVerificationPersistenceTest {
                 start.await();
                 return second.call();
             });
+
+            // 두 작업이 등록된 뒤 시작 신호를 풀어 한 작업만 먼저 진행하는 것을 방지한다.
             start.countDown();
             return List.of(a.get(30, TimeUnit.SECONDS), b.get(30, TimeUnit.SECONDS));
         } finally {
@@ -435,6 +451,7 @@ class EmailVerificationPersistenceTest {
         volatile boolean configured = true;
         volatile boolean calledInsideTransaction;
 
+        // 전달한 코드와 호출 시점의 트랜잭션 여부를 테스트에 노출한다. 설정된 경우 발송 실패를 던진다.
         @Override
         public void sendVerificationCode(String email, String code, int validityMinutes) {
             calledInsideTransaction |= TransactionSynchronizationManager.isActualTransactionActive();

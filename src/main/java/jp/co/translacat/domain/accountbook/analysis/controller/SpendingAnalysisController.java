@@ -57,6 +57,10 @@ public class SpendingAnalysisController {
         return ResponseUtil.ok(jobs.cancel(accountBookId, user.getId(), jobId));
     }
 
+    /**
+     * 인증된 멤버가 선택한 가계부·기간의 현재 거래 요약과 지문을 조회한다.
+     * 월·분기·반기·사용자 지정 날짜가 기간 계약과 맞지 않으면 400을 반환한다.
+     */
     @GetMapping("/snapshot")
     public ResponseDto<SnapshotInfo> snapshot(@PathVariable Long accountBookId,
             @AuthenticationPrincipal UserPrincipal user, @RequestParam PeriodType periodType,
@@ -67,6 +71,8 @@ public class SpendingAnalysisController {
         var request = new Request(periodType, year, month, "ko", null, quarter, half, startDate, endDate);
         if (!request.isValidPeriod())
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_ANALYSIS_PERIOD");
+
+        // 기간 오류를 먼저 처리한 뒤 인증 계정으로 현재 데이터를 읽어 오래된 분석 결과와 대조할 수 있게 한다.
         return ResponseUtil.ok(snapshots.current(accountBookId, user.getId(), request));
     }
 

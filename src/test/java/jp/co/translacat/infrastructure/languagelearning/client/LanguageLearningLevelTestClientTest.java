@@ -19,6 +19,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class LanguageLearningLevelTestClientTest {
+    // 레벨 직접 선택은 밴드와 고정 키만 보내며 문항이 없는 완료 응답의 점수와 세션 유형을 유지해야 한다.
     @Test
     void selfSelectionRelaysOnlyBandAndKeyAndAcceptsAZeroQuestionResult() {
         // 준비: 실제 점수는 LL 응답에서만 가져오며 테스트 문항은 없다.
@@ -47,12 +48,15 @@ class LanguageLearningLevelTestClientTest {
         server.verify();
     }
 
+    // 직접 선택이 서비스 오류로 끝나도 고정 요청을 자동 재실행하거나 다른 키로 제출하지 않아야 한다.
     @Test
     void selfSelectionWriteFailureDoesNotAutomaticallyRetry() {
         // 준비 / 실행 / 검증: 저장 여부가 불명확한 요청을 다른 키로 재실행하지 않는다.
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/level-test/self-selection"))
                 .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"code\":\"LL_LEVEL_SERVICE_UNAVAILABLE\",\"message\":\"unavailable\"}"));
+
+        // 명시적인 한 번의 제출이 실패하면 예외를 관측하고 대역에 추가 요청이 없는지 검사한다.
         assertThrows(LanguageLearningServiceException.class, () -> client().selfSelect(123L,
                 new jp.co.translacat.domain.languagelearning.level.dto.request.LevelSelfSelectRequestDto("B1", "retry")));
         server.verify();
@@ -61,6 +65,7 @@ class LanguageLearningLevelTestClientTest {
     private final RestClient.Builder builder = RestClient.builder().baseUrl("http://ll.test");
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
 
+    // 합성 서명 키·고정 시각과 모의 HTTP 응답을 쓰는 레벨 테스트 클라이언트를 만든다.
     private LanguageLearningLevelTestClient client() {
         var p = new LanguageLearningClientProperties();
         p.getInternalJwt().setSecretBase64(java.util.Base64.getEncoder().encodeToString(new byte[32]));
@@ -70,6 +75,7 @@ class LanguageLearningLevelTestClientTest {
                 new ObjectMapper().findAndRegisterModules());
     }
 
+    // 현재 레벨 상태에서 LL 점수·밴드를 보존하고 구버전에서 빠진 직접 선택 필드만 null로 보완하는지 확인한다.
     @Test
     void publicStatusUsesCurrentRemoteResponseWithoutRecomputingBand() {
         // 준비: 외부 상태 조회는 현재 LL이 확정한 점수·band를 그대로 읽는다.
@@ -126,12 +132,15 @@ class LanguageLearningLevelTestClientTest {
         server.verify();
     }
 
+    // 레벨 테스트 시작이 실패해도 같은 시작 요청을 두 번 보내지 않는지 확인한다.
     @Test
     void failedWriteIsNotAutomaticallyRepeated() {
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/level-test/sessions"))
                 .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .body("{\"code\":\"AI_SERVER_UNAVAILABLE\",\"message\":\"unavailable\"}"));
+
+        // 고정 키로 시작 요청을 한 번 실행하고 전송 대역이 그 외의 호출을 받지 않았는지 검사한다.
         assertThrows(LanguageLearningServiceException.class,
                 ()
                         -> client().start(123L,
@@ -142,6 +151,7 @@ class LanguageLearningLevelTestClientTest {
         server.verify();
     }
 
+    // 선택 필드의 호환 처리가 레벨 상태의 다른 필수 정보를 생략한 성공 응답을 허용하지 않는지 확인한다.
     @Test
     void missingPublicStatusFieldsAreRejected() {
         // 준비
@@ -154,17 +164,21 @@ class LanguageLearningLevelTestClientTest {
         server.verify();
     }
 
+    // 참고 음원의 원본 바이트와 MIME이 클라이언트 응답에 유지되는지 확인한다.
     @Test
     void audioResponseUsesRawBytesAndPreservesMime() {
         byte[] audio = "RIFF0000WAVEdata".getBytes();
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/level-test/items/1/reference-audio"))
                 .andRespond(withSuccess(audio, MediaType.parseMediaType("audio/wav")));
+
+        // 원격 MIME 응답을 읽은 뒤 JSON DTO 경로를 거치지 않고 같은 바이트가 남는지 확인한다.
         var result = client().audio(123L, 1L, "reference-audio");
         assertArrayEquals(audio, result.bytes());
         assertEquals("audio/wav", result.contentType());
         server.verify();
     }
 
+    // 새 이력의 언어쌍과 구버전 응답의 누락 언어 처리 모두에서 완료 점수가 유지되는지 확인한다.
     @Test
     void historyPreservesLanguagePairsAndAcceptsOlderHistoryWithoutTags() {
         // 준비: 완료 원본의 영어 언어쌍과 이전 nullable 메타데이터 계약을 함께 검증한다.

@@ -16,6 +16,11 @@ public class AccountDeletionIdentityGate {
         this.jdbc = jdbc;
     }
 
+    /**
+     * 가입 트랜잭션에서 탈퇴 접수와 동일한 전역 잠금을 확보하고 정리 중인 이메일의 재등록을 거부한다.
+     * @param email 새 계정을 만들 주소
+     * @throws IllegalStateException 가입 트랜잭션이 없는 경우
+     */
     public void requireNewAccountAllowed(String email) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Identity reservation requires an active transaction");
@@ -23,6 +28,8 @@ public class AccountDeletionIdentityGate {
 
         // 탈퇴 접수와 같은 첫 잠금을 계정/인증 증명 행보다 먼저 잡아 check와 계정 생성을 분리하지 않는다.
         jdbc.queryForObject("select id from push_registry_lock where id=1 for update", Integer.class);
+
+        // 잠금 아래 정규화된 주소를 사용해 미완료 삭제 중인 계정이 있는지 조회한다.
         String identity = AuthInputs.normalizeEmail(email);
         var reserved = jdbc.queryForList(
                 "select operation_id from account_deletion_operation where status='PENDING' and lower(audit_identity)=? for update",

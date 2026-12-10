@@ -18,6 +18,11 @@ final class ChatGatewayAuthenticationFilter extends OncePerRequestFilter {
         this.authenticator = authenticator;
     }
 
+    /**
+     * CHAT HTTP 요청에만 현재 계정의 인증을 적용한다. 유효한 요청만 다음 필터에 전달한다.
+     * @throws ServletException 후속 필터의 서블릿 처리 오류
+     * @throws IOException 후속 필터의 입출력 오류
+     */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
@@ -37,6 +42,7 @@ final class ChatGatewayAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
+        // 권한 검사에 현재 계정을 전달하고, 처리가 끝난 뒤 다른 요청이 같은 인증을 읽지 않게 비운다.
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(new UsernamePasswordAuthenticationToken(current, null, current.getAuthorities()));
         SecurityContextHolder.setContext(context);

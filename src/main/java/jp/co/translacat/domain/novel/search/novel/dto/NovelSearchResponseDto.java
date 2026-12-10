@@ -18,6 +18,9 @@ public class NovelSearchResponseDto {
     private TranslationUnit status;
     private TranslationUnit synopsis;
 
+    /**
+     * 작품의 식별자, 단편 여부와 현재 수집한 다국어 메타데이터를 검색 결과 한 건으로 변환한다.
+     */
     public static NovelSearchResponseDto of(NovelContext novelContext) {
         NovelSearchResponseDto response = new NovelSearchResponseDto();
         response.identifier = novelContext.getIdentifier();

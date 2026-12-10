@@ -44,6 +44,7 @@ class NovelEnglishAiTransportTest {
 
     private record Captured(String path, JsonNode body) {}
 
+    // 같은 합성 원문을 사용하는 일반·프로필·스트림 테스트를 위해 루프백 HTTP 서버를 매 케이스마다 연다.
     @BeforeEach
     void prepare() throws Exception {
         // 준비: 일반·프로파일·스트림을 같은 합성 HTTP 서버에서 받아 실제 전송 내용을 보관한다.
@@ -51,6 +52,8 @@ class NovelEnglishAiTransportTest {
                            .segment(new EpisodeKey("syosyetu", "n123aa", "1"), "題", List.of("猫。犬。"), null, null)
                            .segments();
         assertThat(segments).hasSize(2);
+
+        // 원문 조각이 준비된 뒤 같은 합성 클라이언트 요청의 전송 내용을 관측할 서버를 연다.
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/internal/v1/model/", this::respond);
         server.start();
@@ -61,6 +64,7 @@ class NovelEnglishAiTransportTest {
         server.stop(0);
     }
 
+    // 언어를 영어와 기본 한국어로 번갈아 전송해도 각 언어 지침이 독립적이며 원문과 요청 예산·응답 ID는 재현된다.
     @Test
     void englishAndLegacyKoreanKeepIndependentInstructionsAndUnchangedBudgets() throws Exception {
         // 준비: 동일 adapter에서 영어와 기존 한국어 요청을 번갈아 사용한다.
@@ -68,6 +72,7 @@ class NovelEnglishAiTransportTest {
             var adapter = adapter(profile);
             for (var shape : List.of(TranslationOptions.ResponseShape.ARRAY_V2, SHAPE)) {
                 for (String target : List.of("en", "ko", "en")) {
+                    // 각 프로필과 스키마 조합 안에서 요청 목표에 맞는 응답을 새로 준비해 이전 목표 응답의 재사용을 드러낸다.
                     Map<String, String> expected = translations(target);
                     output = shape == TranslationOptions.ResponseShape.ARRAY_V2
                             ? Map.of("items",
@@ -95,6 +100,7 @@ class NovelEnglishAiTransportTest {
         assertThat(captured).hasSize(12);
     }
 
+    // 스트림 문장 이벤트와 최종 결과는 이번 호출이 선택한 언어의 값을 같은 ID에 전달해야 한다.
     @Test
     void englishAndLegacyKoreanProgressiveFieldsUseTheRequestedTargetOnly() throws Exception {
         // 준비
@@ -103,6 +109,7 @@ class NovelEnglishAiTransportTest {
         for (String target : List.of("en", "ko", "en")) {
             Map<String, String> expected = translations(target);
             output = expected;
+            // 언어를 바꿀 때마다 수락·실패 목록을 새로 만들어 서로 다른 요청의 상태를 따로 관측한다.
             var accepted = new LinkedHashMap<String, String>();
             var failed = new ArrayList<String>();
 
@@ -130,6 +137,7 @@ class NovelEnglishAiTransportTest {
         assertThat(captured).hasSize(3);
     }
 
+    // 영어 부분 복구 요청은 동일 목표 언어를 유지하고 이미 승인한 이웃 번역을 참고용으로만 보낸다.
     @Test
     void selectiveEnglishRepairRetainsTargetAndTreatsAcceptedNeighborsAsReferences() throws Exception {
         // 준비
@@ -137,7 +145,7 @@ class NovelEnglishAiTransportTest {
         output = translations("en");
         var neighbors = List.of(Map.of("id", "neighbor", "text", "An accepted English sentence."));
 
-        // 실행
+        // 이웃 참고와 두 복구 대상을 설정해 실제 요청에서 응답 ID 범위가 유지되는지 확인한다.
         var translated = adapter.repair(null, "english-repair", segments, List.of("文脈。"), Map.of("猫", "cat"),
                 neighbors, 3000, SHAPE, VALIDATION, ANNOTATION, "en");
 
@@ -153,6 +161,7 @@ class NovelEnglishAiTransportTest {
         assertThat(captured).hasSize(1);
     }
 
+    // 영어 응답에 대해서도 필수 대상 ID, 문자열 타입, 공백 및 최소 내용 검사를 모두 적용한다.
     @Test
     void englishRetainsStrictIdTypeBlankAndMinimumContentValidation() {
         // 준비: 영어 지원으로 기존 형식·최소 문자 검사를 완화하지 않는다.
@@ -168,6 +177,8 @@ class NovelEnglishAiTransportTest {
                                                VALIDATION, ANNOTATION, "en"))
                     .hasMessage("TRANSLATION_SCHEMA_INVALID");
         }
+
+        // 형식 오류들을 검사한 뒤 올바른 형식의 기호만 있는 번역도 내용 검사에서 거부되는지 확인한다.
         output = Map.of("s0", "Cat.", "s1", "」");
         assertThatThrownBy(()
                                    -> adapter.translate(null, "placeholder", segments, List.of(), Map.of(), 3000, SHAPE,
@@ -176,6 +187,7 @@ class NovelEnglishAiTransportTest {
         assertThat(captured).hasSize(5);
     }
 
+    // 영어 작업이 거절됐을 때도 단일 요청으로 끝나며 같은 영어 목표를 유지한 오류가 반환된다.
     @Test
     void englishRefusalDoesNotRetryOrFallBackToKorean() throws Exception {
         // 준비
@@ -190,13 +202,18 @@ class NovelEnglishAiTransportTest {
                     assertThat(problem.code()).isEqualTo("PROVIDER_REFUSAL");
                     assertThat(problem.retryable()).isFalse();
                 });
+
+        // 거절을 검증한 다음 실제 상류에 전달된 목표와 요청 한 건을 확인한다.
         assertTarget(captured.getFirst().body(), "en");
         assertThat(captured).hasSize(1);
     }
 
+    // 현재 루프백 테스트 서버를 대상으로 하는 어댑터를 반환한다. 필요한 경우에만 고정 테스트 프로필을 연결한다.
     private OpenAiExecutionAdapter adapter(boolean profile) {
         var adapter = new OpenAiExecutionAdapter(json, "http://127.0.0.1:" + server.getAddress().getPort(),
                 "synthetic-novel-key", "expected-model", "speech-model", "LUNA");
+
+        // 기본 연결을 만든 뒤 해당 테스트가 필요로 하는 실행 프로필을 선택한다.
         if (profile)
             adapter.configureProfile(new NovelAiProfile("luna-6-none-v1", "2026-10-04.1", "none", "default", 32768));
         return adapter;
@@ -218,6 +235,7 @@ class NovelEnglishAiTransportTest {
         assertTarget(request, target, SHAPE);
     }
 
+    // 요청이 목표 언어에 맞는 지침과 언어 필드를 담고 기존 원문 및 응답 ID 스키마를 유지하는지 검증한다.
     private void assertTarget(JsonNode request, String target, TranslationOptions.ResponseShape shape)
             throws Exception {
         JsonNode input = data(request);
@@ -232,6 +250,8 @@ class NovelEnglishAiTransportTest {
             assertThat(input.has("sourceLanguage")).isFalse();
             assertThat(input.has("targetLanguage")).isFalse();
         }
+
+        // 언어별 전송 차이를 확인한 뒤 원문 개수와 스키마에 등록한 대상 ID를 비교한다.
         assertThat(input.path("items").size()).isEqualTo(2);
         assertThat(input.path("items").get(0).path("text").asText()).isEqualTo(segments.getFirst().plainJa());
         if (shape == TranslationOptions.ResponseShape.ARRAY_V2) {
@@ -251,11 +271,14 @@ class NovelEnglishAiTransportTest {
         }
     }
 
+    // 한 번의 제공자 호출과 공통 기한을 확인하고 실행 방식의 출력 한도와 프로필 또는 티어 값을 검증한다.
     private void assertBudget(JsonNode request, boolean profile) {
         assertThat(request.path("maxProviderCalls").asInt()).isEqualTo(1);
         assertThat(request.path("remainingMilliseconds").asInt()).isEqualTo(3000);
         assertThat(request.path("maxOutputTokens").asInt()).isEqualTo(profile ? 32768 : 8192);
         assertThat(request.path("strict").asBoolean()).isTrue();
+
+        // 공통 한도 검증을 마친 다음 프로필 요청과 개별 모델 요청의 설정 형태를 구별한다.
         if (profile)
             assertThat(request.path("profileId").asText()).isEqualTo("luna-6-none-v1");
         else {
@@ -264,6 +287,7 @@ class NovelEnglishAiTransportTest {
         }
     }
 
+    // 루프백 요청을 저장하고 케이스가 지정한 오류 또는 일반·프로필·스트림 응답을 반환한다.
     private void respond(HttpExchange exchange) throws IOException {
         // 합성 응답도 실제 HTTP를 통과시켜 전송 DTO와 스트림 파싱 계약을 함께 확인한다.
         String path = exchange.getRequestURI().getPath();
@@ -288,6 +312,8 @@ class NovelEnglishAiTransportTest {
                 result.put("reasoningTokens", 0);
                 result.put("metadata", Map.of());
             }
+
+            // 공통 모델 결과를 먼저 완성한 뒤 스트림에서만 각 문장 이벤트와 최종 결과를 나누어 보낸다.
             if (path.endsWith("stream")) {
                 var values = json.valueToTree(output);
                 body = event(Map.of("type", "field", "key", "s0", "value", values.path("s0").asText()))

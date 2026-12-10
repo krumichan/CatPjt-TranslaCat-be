@@ -68,7 +68,12 @@ public class AccountDeletionStore {
         jdbc.update(
                 "insert into account_deletion_operation (operation_id,user_id,receipt_hash,status,requested_at,audit_identity) values (?,?,?,'PENDING',?,?)",
                 id, userId, DeletionTokens.hash(receiptSecret), ts(now), auditIdentity);
-        for (String step : List.of("CHAT", "LL", "BE_DATA", "BE_OBJECTS")) {
+        addRequiredSteps(id, List.of("CHAT", "LL", "BE_DATA", "BE_OBJECTS"), now);
+    }
+
+    /** 같은 접수 트랜잭션에 이후 완료를 확인할 단계를 저장한다. */
+    void addRequiredSteps(String id, List<String> steps, Instant now) {
+        for (String step : steps) {
             jdbc.update(
                     "insert into account_deletion_step (operation_id,step,status,attempts,next_attempt_at) values (?,?,'PENDING',0,?)",
                     id, step, ts(now));

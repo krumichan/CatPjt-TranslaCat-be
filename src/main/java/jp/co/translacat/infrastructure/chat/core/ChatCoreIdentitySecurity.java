@@ -16,11 +16,13 @@ import java.time.Clock;
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(ChatCoreIdentityProperties.class)
 public class ChatCoreIdentitySecurity {
+    // 유효 기간 검사가 서버의 기본 시간대와 무관하도록 UTC 시계를 사용해 검증기를 등록한다.
     @Bean
     ChatCoreIdentityTokenVerifier chatCoreIdentityTokenVerifier(ChatCoreIdentityProperties properties) {
         return new ChatCoreIdentityTokenVerifier(properties, Clock.systemUTC());
     }
 
+    // 내부 CHAT 요청을 상태 없이 처리한다. 등록된 메서드와 권한 조합만 허용하며 구성 오류는 시작 시 전파한다.
     @Bean
     @Order(1)
     SecurityFilterChain chatCoreIdentitySecurityFilterChain(HttpSecurity http, ChatCoreIdentityTokenVerifier verifier)
@@ -30,6 +32,7 @@ public class ChatCoreIdentitySecurity {
                 .csrf(AbstractHttpConfigurer::disable)
                 .requestCache(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // 필터가 부여한 권한을 라우트와 대조하고 정의되지 않은 조합은 기본 거부한다.
                 .authorizeHttpRequests(requests
                         -> requests.requestMatchers(HttpMethod.POST, "/internal/v1/chat/identity")
                                 .hasAuthority("chat:identity:read")

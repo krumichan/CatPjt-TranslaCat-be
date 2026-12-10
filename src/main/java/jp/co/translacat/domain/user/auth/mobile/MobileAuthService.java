@@ -48,6 +48,15 @@ public class MobileAuthService {
         this.clock = clock;
     }
 
+    /**
+     * 앱의 PKCE 챌린지와 콜백 주소를 등록하고 짧은 수명의 로그인 요청을 반환한다.
+     * @param codeChallenge 앱에서 보관한 verifier의 공개 챌린지
+     * @param state 앱이 콜백에서 대조할 값
+     * @param redirectUri 허용 목록으로 검사할 앱 콜백 주소
+     * @param peer 서블릿이 제공한 연결 주소
+     * @return 브라우저 로그인에 필요한 요청 ID와 유효 시간
+     * @throws AuthException 요청 입력·콜백이 잘못됐거나 실행 한도가 초과된 경우
+     */
     @Transactional
     public RequestResponse create(String codeChallenge, String state, String redirectUri, String peer) {
         // 공개 입력을 제한하고 허용된 앱 경로만 저장한다. verifier나 Google 토큰은 받지 않는다.
@@ -56,6 +65,7 @@ public class MobileAuthService {
         redirects.requireAllowed(redirectUri);
         acquire("MOBILE_CREATE_PEER", peerIdentity(peer));
 
+        // 입력 검증과 연결 주소별 예약을 마친 뒤 아직 승인되지 않은 요청을 저장한다.
         Instant now = clock.instant();
         String requestId = UUID.randomUUID().toString();
         requests.saveAndFlush(MobileAuthRequest.create(
@@ -63,6 +73,13 @@ public class MobileAuthService {
         return new RequestResponse(requestId, REQUEST_TTL_SECONDS);
     }
 
+    /**
+     * 인증 사용자의 웹 승인으로 로그인 요청을 잠그고 한 번 교환할 수 있는 코드를 발급한다.
+     * @param requestId 앱에서 만든 로그인 요청 ID
+     * @param userId HTTP 경계가 서명과 인증 주체를 확인한 사용자 ID
+     * @return 앱 콜백 URI, 교환 코드 원문과 상태값
+     * @throws AuthException 현재 사용자나 요청이 유효하지 않거나 이미 승인·소비된 경우
+     */
     @Transactional
     public AuthorizeResponse authorize(String requestId, Long userId) {
         // HTTP 경계는 BFF 서명을 확인하며 승인 주체는 검증된 Bearer principal만 사용한다.
@@ -70,6 +87,8 @@ public class MobileAuthService {
         String id = requireRequestId(requestId);
         if (userId == null || userId <= 0)
             throw invalidProof();
+
+        // 시도 한도를 먼저 예약한 뒤 잠긴 요청의 만료와 현재 상태를 다시 확인한다.
         acquire("MOBILE_APPROVE_USER", String.valueOf(userId));
         MobileAuthRequest request = lock(id);
         Instant now = clock.instant();
@@ -93,6 +112,15 @@ public class MobileAuthService {
         return new AuthorizeResponse(request.getRedirectUri(), code, request.getState());
     }
 
+    /**
+     * 일회용 코드와 앱의 verifier를 확인한 뒤 승인 요청을 소비하고 로그인 세션을 만든다.
+     * @param requestId 브라우저에서 승인한 모바일 로그인 요청 ID
+     * @param code 승인 응답으로 전달된 교환 코드 원문
+     * @param codeVerifier 앱에서 보관한 PKCE verifier
+     * @param peer 서블릿에서 확인한 연결 주소
+     * @return 기존 로그인 계약의 새 접근·갱신 토큰과 사용자 공개 정보
+     * @throws AuthException 입력·승인 증명이 유효하지 않거나 요청이 만료·소비된 경우
+     */
     @Transactional
     public UserLoginResponseDto exchange(String requestId, String code, String codeVerifier, String peer) {
         // RFC 7636 unreserved verifier만 허용하고 요청별·연결 주소별 잘못된 증명 시도를 제한한다.
@@ -107,10 +135,13 @@ public class MobileAuthService {
         MobileAuthRequest preliminary = requests.findById(id).orElseThrow(this::invalidProof);
         if (preliminary.getApprovedUserId() == null)
             throw invalidProof();
+
         var user = users.findLockedById(preliminary.getApprovedUserId()).orElseThrow(this::invalidProof);
         entities.refresh(user, LockModeType.PESSIMISTIC_WRITE);
         if (!user.isActiveAccount())
             throw invalidProof();
+
+        // 사용자가 잠긴 상태에서 요청 행을 다시 읽어 탈퇴·복구·다른 교환 이후 상태를 포함해 검사한다.
         MobileAuthRequest request = lock(id);
         entities.refresh(request, LockModeType.PESSIMISTIC_WRITE);
         Instant now = clock.instant();
@@ -126,6 +157,8 @@ public class MobileAuthService {
         }
         if (!request.getCodeExpiresAt().isAfter(now))
             throw expired();
+
+        // 계정 상태와 코드 만료가 유효할 때 코드 지문과 앱이 제시한 verifier를 함께 대조한다.
         boolean codeMatches = MobileAuthProofs.same(request.getCodeHash(), MobileAuthProofs.hash(code));
         boolean pkceMatches =
                 MobileAuthProofs.same(request.getCodeChallenge(), MobileAuthProofs.challenge(codeVerifier));
@@ -135,6 +168,7 @@ public class MobileAuthService {
         // 일회용 소비와 독립 sid 생성은 같은 트랜잭션이다. 발급 실패 시 요청 소비도 되돌린다.
         if (!user.getId().equals(request.getApprovedUserId()))
             throw invalidProof();
+
         request.consume(now);
         return sessions.create(user);
     }
@@ -142,8 +176,7 @@ public class MobileAuthService {
     @Scheduled(fixedDelayString = "${auth.mobile.cleanup-delay-ms:60000}",
             initialDelayString = "${auth.mobile.cleanup-initial-delay-ms:60000}")
     @Transactional
-    public void
-    cleanupExpired() {
+    public void cleanupExpired() {
         // 한 번에 최대 500개만 정리해 긴 삭제 트랜잭션과 원문 로그를 만들지 않는다.
         var expired = requests.findExpiredIds(clock.instant(), PageRequest.of(0, 500));
         if (!expired.isEmpty())

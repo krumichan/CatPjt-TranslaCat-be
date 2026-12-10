@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class RemoteListeningGatewayTest {
+    // 이전에 쓰던 비활성 값이 있어도 듣기에 필요한 실제 전송 빈이 없으면 시작이 실패해야 한다.
     @Test
     void missingRequiredClientFailsStartupEvenWithRetiredFalseSetting() {
         // 준비: 없어진 OFF 값을 전달해도 실제 원격 client 구성을 생략할 수 없다.
@@ -25,12 +26,14 @@ class RemoteListeningGatewayTest {
 
         // 실행 / 검증: 필수 전송 빈 누락은 비활성 503 상태로 기동하지 않고 시작 시 실패한다.
         runner.run(context -> {
+            // 실패 원인에 필요한 클라이언트 빈과 RestClient 타입이 있는지 확인해 의도한 조립 문제가 맞는지 검사한다.
             assertNotNull(context.getStartupFailure());
             assertTrue(context.getStartupFailure().getMessage().contains("languageLearningListeningClient"));
             assertTrue(context.getStartupFailure().getMessage().contains("RestClient"));
         });
     }
 
+    // 실제 Spring 컨텍스트에서 선택한 듣기 게이트웨이가 성공 객체와 오디오 오류를 그대로 반환하고 추가 호출하지 않는지 확인한다.
     @Test
     void enabledGatewayPreservesRemoteResultAndFailureWithoutRetry() {
         // 준비: 실제 전송 클래스와 Gateway가 함께 있을 때의 우선 빈 및 응답 전달을 확인한다.
@@ -58,6 +61,8 @@ class RemoteListeningGatewayTest {
             assertSame(failure, error);
             verify(client, times(1)).post(123L, "/sessions", body, Object.class);
             verify(client, times(1)).audio(123L, "/audio/synthetic");
+
+            // 원래 요청 횟수를 검증한 다음 대역의 추가 호출이 없는지도 검사한다.
             verifyNoMoreInteractions(client);
         });
     }

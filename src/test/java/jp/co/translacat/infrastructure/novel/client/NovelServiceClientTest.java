@@ -24,6 +24,7 @@ class NovelServiceClientTest {
     private final AtomicInteger calls = new AtomicInteger();
     private final AtomicReference<String> authorization = new AtomicReference<>();
     private final AtomicReference<String> novelTraceId = new AtomicReference<>();
+    private final AtomicReference<String> method = new AtomicReference<>();
     private final byte[] key = "novel-test-dedicated-key-32bytes!!".getBytes(StandardCharsets.UTF_8);
 
     @AfterEach
@@ -125,6 +126,21 @@ class NovelServiceClientTest {
     }
 
     @Test
+    void acceptsTrueOnlyForPreparedAudioPublication() throws Exception {
+        // 준비: Go는 성공한 공유 공개 확정에만 스칼라 true를 반환한다.
+        var client = client(200, "true");
+        String path = "/internal/v1/novel/admin/novel/audio-preparation/syosyetu/n1234ab/1";
+
+        // 실행
+        client.publishPreparedAudio(41, path + "/publication", Map.of("voice", "qwen-prepared-01"));
+
+        // 검증: 도구의 PUT과 응답 범위를 유지한다.
+        assertThat(method).hasValue("PUT");
+        assertThat(calls).hasValue(1);
+        assertThatThrownBy(() -> client.get(41, path)).hasMessage("NOVEL_RESPONSE_INVALID");
+    }
+
+    @Test
     void redirectAndInvalidJsonFailWithoutForwardingSecrets() throws Exception {
         // 준비
         var client = client(302, "");
@@ -155,6 +171,7 @@ class NovelServiceClientTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             calls.incrementAndGet();
+            method.set(exchange.getRequestMethod());
             authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             novelTraceId.set(exchange.getRequestHeaders().getFirst("X-Novel-Trace-Id"));
             exchange.getRequestBody().readAllBytes();

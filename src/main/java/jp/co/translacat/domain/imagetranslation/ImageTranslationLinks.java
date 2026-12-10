@@ -87,16 +87,19 @@ class ImageTranslationLinks {
         return new Prepared(pages, List.of(), MIMI_CREDIT);
     }
 
-    // 준비에서 저장한 원본 주소를 다시 검증하고 정지 이미지 바이트만 읽는다.
+    // 준비 작업에 저장된 원본 주소와 현재 회차 허용 설정을 확인한 다음 제한된 이미지 바이트를 반환한다.
+    // 허용 정책이나 응답 검증이 실패하면 획득 단계 오류를 던지며, 전송 오류는 IOException으로 전파한다.
     byte[] acquire(String source) throws IOException {
         URI uri = creatorImage(source);
         if (uri == null || !approved.contains(MIMI_EPISODE)) {
             throw new WorkFailure("LINK_ASSET_UNAVAILABLE", Stage.ACQUIRE, false);
         }
+
+        // 작업을 접수한 뒤에도 허용 목록이 갱신될 수 있으므로 현재 목록을 확인한 다음에만 원격 이미지를 읽는다.
         return fetch(uri, "image/", MAX_IMAGE_BYTES, "LINK_ASSET_UNAVAILABLE");
     }
 
-    // 창작자 호스트의 게시 이미지 경로만 사용한다. 예전 HTTP 링크도 HTTPS로 해석한다.
+    // 창작자 호스트의 게시 이미지 경로를 검증해 정규화한 HTTPS 주소를 돌려준다. 허용하지 않는 값은 null로 표시한다.
     private static URI creatorImage(String value) {
         if (value == null || value.isBlank() || value.length() > 2048) {
             return null;
@@ -105,12 +108,18 @@ class ImageTranslationLinks {
             URI input = URI.create(value);
             String scheme = input.getScheme();
             String path = input.getRawPath();
-            if (!MIMI_HOST.equals(input.getHost()) || (!"https".equals(scheme) && !"http".equals(scheme))
-                    || input.getRawUserInfo() != null || input.getPort() != -1 || input.getRawQuery() != null
-                    || input.getRawFragment() != null || path == null || !path.equals(input.normalize().getRawPath())
+            if (!MIMI_HOST.equals(input.getHost())
+                    || (!"https".equals(scheme) && !"http".equals(scheme))
+                    || input.getRawUserInfo() != null
+                    || input.getPort() != -1
+                    || input.getRawQuery() != null
+                    || input.getRawFragment() != null
+                    || path == null
+                    || !path.equals(input.normalize().getRawPath())
                     || !path.matches("/wp-content/uploads/[0-9]{4}/[0-9]{2}/[A-Za-z0-9_.-]+")) {
                 return null;
             }
+            // 정규화 과정에서 경로를 바꿀 필요가 없음을 확인한 뒤 지원 확장자를 검사한다.
             String lower = path.toLowerCase(Locale.ROOT);
             if (!lower.endsWith(".png") && !lower.endsWith(".jpg") && !lower.endsWith(".webp")
                     && !lower.endsWith(".jpeg")) {
@@ -122,7 +131,8 @@ class ImageTranslationLinks {
         }
     }
 
-    // 검증된 HTTPS 주소로만 고정 기한을 쓰고 리디렉션이나 외부 인증 정보는 전달하지 않는다.
+    // 검증된 HTTPS 주소에 요청하고 지정한 미디어 유형과 길이의 본문을 반환한다.
+    // 상태·형식 위반은 획득 오류이며 읽기 실패는 IOException으로 전파한다.
     private static byte[] fetch(URI uri, String type, int limit, String failureCode) throws IOException {
         HttpsURLConnection connection = (HttpsURLConnection) uri.toURL().openConnection();
         connection.setInstanceFollowRedirects(false);
@@ -135,6 +145,7 @@ class ImageTranslationLinks {
             if (status != 200) {
                 throw new WorkFailure(failureCode, Stage.ACQUIRE, status == 429 || status >= 500);
             }
+            // 성공 상태를 확인한 다음 헤더의 형식과 최대 크기를 확인한다. 실제 본문도 같은 상한으로 읽는다.
             String mediaType = connection.getContentType();
             if (mediaType == null || !mediaType.toLowerCase(Locale.ROOT).startsWith(type)
                     || connection.getContentLengthLong() > limit) {

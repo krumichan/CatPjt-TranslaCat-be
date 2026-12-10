@@ -33,6 +33,7 @@ class SpendingAnalysisLoggingPrivacyTest {
                 "/api/v1/account-books/30001/spending-analysis/history");
     }
 
+    // raw URI와 서블릿 경로를 제공해 지출 분석의 로그 가림 적용을 검사한다. 합성 입력과 오류 응답은 원래 HTTP 스트림에 유지돼야 한다.
     private void verifyRedacted(String path, String servletPath) throws Exception {
         // 준비: 코멘트·결과·헤더·사용자명을 구별 가능한 합성 표식으로 만든다.
         var request = new MockHttpServletRequest("POST", path);
@@ -79,9 +80,10 @@ class SpendingAnalysisLoggingPrivacyTest {
         assertThat(response.getContentAsString()).isEqualTo("private-analysis-evidence-response");
     }
 
+    // 이름만 비슷한 분석 외 경로는 기존 본문 래퍼로 처리하고 응답을 정상 복사하는지 검증한다.
     @Test
     void similarlyNamedUnrelatedRouteKeepsItsOriginalLoggingBranch() throws Exception {
-        // 준비
+        // 분석 경로와 일부 문자열만 일치하는 일반 경로를 만들어 잘못된 가림 범위를 검출한다.
         var request = new MockHttpServletRequest("POST", "/api/v1/account-books/30001/spending-analysis-extra");
         request.setContentType("application/json");
         request.setContent("ordinary-body".getBytes(StandardCharsets.UTF_8));

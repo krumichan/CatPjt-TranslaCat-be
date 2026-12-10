@@ -12,6 +12,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class PushInstallationMigrationTest {
+    // 기존 사용자와 세션이 있는 격리 DB에서 푸시 마이그레이션을 두 번 적용하고 잠금 행과 이전 데이터가 보존되는지 검증한다.
     @Test
     void additive_migration_is_repeatable_seeds_guard_and_preserves_existing_rows() throws Exception {
         // 준비: 실제 서버 대신 합성 H2 MySQL 모드에서 기존 사용자/세션 형태를 만든다.
@@ -22,6 +23,8 @@ class PushInstallationMigrationTest {
             statement.execute("insert into `user` values (11)");
             statement.execute("create table auth_session (id varchar(36) primary key, user_id bigint)");
             statement.execute("insert into auth_session values ('synthetic-preserved-session',11)");
+
+            // 이전 세션을 넣고 마이그레이션을 실행해 새 기기 테이블과 별개로 유지되는지 확인한다.
             var migration = new FileSystemResource("scripts/sql/20261020_push_installations.sql");
 
             // 실행

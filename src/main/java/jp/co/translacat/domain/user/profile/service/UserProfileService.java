@@ -45,10 +45,17 @@ public class UserProfileService {
         return toResponse(userProfile);
     }
 
+    /**
+     * 활성 사용자의 프로필을 얻거나 만든 뒤 닉네임과 소개를 갱신한다.
+     * @param userId 요청 경계가 확인한 프로필 소유자
+     * @param request 변경할 닉네임과 소개
+     * @return 변경된 프로필과 표시용 이미지 URL
+     */
     @Transactional
     public UserProfileResponseDto updateMyProfile(Long userId, UserProfileUpdateRequestDto request) {
         UserProfile userProfile = getOrCreateByUserId(userId);
 
+        // 프로필 소유자의 쓰기 경계를 통과한 뒤 텍스트를 갱신하고 변경된 엔티티에서 응답을 만든다.
         userProfile.updateText(request.nickname(), request.bio());
 
         return toResponse(userProfile);

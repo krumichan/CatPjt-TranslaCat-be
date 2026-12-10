@@ -31,9 +31,11 @@ class BoardService {
     private final JdbcTemplate jdbc;
     @PersistenceContext private EntityManager entities;
 
-    // 요청한 게시판 안에서 정렬하고 비밀글의 제목·작성자·첨부를 숨긴다.
+    // 지정 게시판의 글을 정해진 기준으로 페이지 조회한다. 비밀 글은 목록에 제한된 표시만 반환한다.
     Page posts(Forum forum, BoardAccess.Reader reader, Locale locale, int page, Sort sort) {
         List<BoardRepository.EntryRow> rows = entries.posts(forum, sort, offset(page), PAGE_SIZE + 1);
+
+        // 한 건 더 조회한 결과는 다음 페이지 판단에만 사용하고, 공개할 항목을 변환한다.
         List<Entry> items = rows.stream()
                 .limit(PAGE_SIZE)
                 .map(row -> row.passwordHash() == null
@@ -49,7 +51,7 @@ class BoardService {
         return access.unlocked(reader, row) ? visible(forum.type(), reader, row, false, locale) : locked(row);
     }
 
-    // 본문 열람 권한과 계정 상태를 다시 확인하고 작성자 본인의 조회는 누적하지 않는다.
+    // 해당 글의 열람 권한을 확인한 뒤 조회수를 기록한다. 작성자 본인은 현재 누적값만 읽는다.
     long recordView(Forum forum, BoardAccess.Reader reader, UUID post) {
         var row = entries.post(forum, post, true);
         access.requireUnlocked(reader, row);
@@ -57,15 +59,18 @@ class BoardService {
             return entries.post(forum, post, false).viewCount();
         }
 
+        // 작성자 예외를 처리한 뒤 활성 계정에서만 열람 행을 갱신한다.
         lockAuthor(reader);
         return posts.recordView(post, reader.id());
     }
 
-    // 게시글 수정·삭제와 직렬화하고 현재 로그인 세션에 허용된 게시글에만 투표한다.
+    // 해당 게시판 글을 잠그고 현재 세션의 열람 및 계정 상태를 확인한 뒤 투표와 최신 집계를 반환한다.
     Reactions vote(Forum forum, BoardAccess.Reader reader, UUID post, Reaction reaction) {
         var row = entries.post(forum, post, true);
         access.requireUnlocked(reader, row);
         lockAuthor(reader);
+
+        // 권한이 유효한 경우에만 새 선택을 기록하고 같은 트랜잭션에서 최신 합계를 다시 읽는다.
         posts.setVote(post, reader.id(), reaction);
         return posts.reactions(post, reader.id());
     }
@@ -86,7 +91,7 @@ class BoardService {
         return forums.create(request.type(), name);
     }
 
-    // 게시판의 글을 먼저 확인한 뒤 열람 가능한 댓글 계층을 조회한다.
+    // 소유 게시판의 본문과 상위 댓글의 열람을 검사한 뒤 요청 깊이의 화면 표시용 댓글 페이지를 반환한다.
     Page replies(Forum forum, BoardAccess.Reader reader, UUID post, UUID parent, Locale locale, int page) {
         var root = entries.post(forum, post, false);
         access.requireUnlocked(reader, root);
@@ -95,6 +100,7 @@ class BoardService {
             requireThread(reader, root, entries.reply(post, parent));
         }
 
+        // 부모의 드러남 여부를 확인한 뒤 현재 레벨을 조회하고 댓글별 잠금 표시는 각각 계산한다.
         List<BoardRepository.EntryRow> rows =
                 entries.replies(parent == null ? post : parent, offset(page), PAGE_SIZE + 1);
         List<Entry> items = rows.stream()
@@ -194,11 +200,13 @@ class BoardService {
         return true;
     }
 
-    // 현재 게시판의 글을 열 수 있는지 확인하고 첨부 URL을 반환한다.
+    // 현재 게시판 글의 열람 권한을 확인하고 그 글에 연결된 첨부 하나의 서명 URL을 반환한다.
     @Transactional(readOnly = true)
     SignedUrl download(Forum forum, BoardAccess.Reader reader, UUID post, UUID attachment) {
         var root = entries.post(forum, post, false);
         access.requireUnlocked(reader, root);
+
+        // 본문을 열 수 있는 세션에 대해서만 저장소 서명 URL 생성을 요청한다.
         return attachments.download(post, attachment);
     }
 
@@ -213,6 +221,7 @@ class BoardService {
         posts.deleteExpiredViews();
     }
 
+    // 루트와 부모 체인 전체의 열람을 확인하고 현재 깊이를 반환한다. 비밀·단절·허용 깊이를 넘은 체인은 거절한다.
     private int requireThread(BoardAccess.Reader reader, BoardRepository.EntryRow post, BoardRepository.EntryRow row) {
         access.requireUnlocked(reader, post);
         int depth = 0;

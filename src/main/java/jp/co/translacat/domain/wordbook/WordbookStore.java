@@ -88,8 +88,9 @@ class WordbookStore {
                 utc(entry.createdAt()), utc(entry.updatedAt()), pairHash);
     }
 
-    /** 소유자와 현재 버전이 함께 맞을 때만 값과 버전을 교체한다. */
+    /** 소유자·ID·현재 버전이 맞을 때만 초안과 비교 해시를 쓰고 버전을 올린다. 실제 변경 행이 하나일 때 true다. */
     boolean replace(long ownerId, UUID entryId, long expectedVersion, Draft draft, String pairHash, Instant now) {
+        // 값 교체와 버전 증가를 같은 UPDATE로 수행해야 두 편집이 같은 이전 버전을 동시에 사용할 수 없다.
         int changed = jdbc.update("""
                 UPDATE wordbook_entry
                 SET source_language=?, target_language=?, source_text=?, target_text=?, context=?, source_label=?,
@@ -144,17 +145,19 @@ class WordbookStore {
         jdbc.update("DELETE FROM wordbook_entry WHERE owner_id=?", ownerId);
     }
 
-    /** 두 테이블 모두 설치된 경우에만 정리할 수 있다. 미설치와 부분 적용을 구분한다. */
+    /** 항목·재전송 테이블의 조회 계약을 확인한다. 둘 다 없으면 false이며 일부만 설치된 상태는 예외로 보고한다. */
     boolean hasCleanupSchema() {
         boolean requests = existsForCleanup("SELECT owner_id FROM wordbook_create_request WHERE 1=0");
         boolean entries = existsForCleanup("SELECT owner_id FROM wordbook_entry WHERE 1=0");
+
+        // 양쪽 존재 여부를 먼저 확인해야 미설치와 부분 마이그레이션을 구분할 수 있다.
         if (requests != entries) {
             throw new IllegalStateException("Wordbook cleanup schema is incomplete");
         }
         return entries;
     }
 
-    // 없는 테이블의 SQLState만 미설치로 인정한다. 잘못된 열이나 접근 거부는 그대로 전달한다.
+    // 정리 SQL이 조회 가능한지 검사한다. 테이블이 없을 때만 false로 표시하고 나머지 DB 오류는 전달한다.
     private boolean existsForCleanup(String query) {
         try {
             jdbc.queryForList(query);
@@ -168,7 +171,7 @@ class WordbookStore {
         }
     }
 
-    // SQL의 nullable 필드와 저장한 버전, UTC 시각을 그대로 복원한다.
+    // 한 DB 행을 항목으로 변환한다. nullable 컨텍스트·표시명과 최초 출처, 정수 버전 및 UTC 시각을 복원한다.
     private static Entry readEntry(ResultSet row, int index) throws SQLException {
         return new Entry(
                 UUID.fromString(row.getString("id")),

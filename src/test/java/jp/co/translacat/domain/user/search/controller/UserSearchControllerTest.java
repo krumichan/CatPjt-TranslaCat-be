@@ -29,6 +29,7 @@ class UserSearchControllerTest {
     private UserSearchController userSearchController;
     private MockMvc mockMvc;
 
+    // 외부 서버 없이 실제 컨트롤러의 파라미터 바인딩과 인증 principal 해석을 시험할 MockMvc를 준비한다.
     @BeforeEach
     void setUp() {
         userSearchService = mock(UserSearchService.class);
@@ -44,6 +45,7 @@ class UserSearchControllerTest {
         SecurityContextHolder.clearContext();
     }
 
+    // 요청 매개변수의 공개 ID와 로그인 사용자로 검색하고 상대 프로필과 관계 상태를 함께 반환하는지 검증한다.
     @Test
     @DisplayName("publicId 사용자 검색 API 테스트")
     void searchByPublicId() throws Exception {
@@ -57,6 +59,7 @@ class UserSearchControllerTest {
         when(userSearchService.searchByPublicId(loginUserId, "TCAT-00000002")).thenReturn(response);
 
         // when & then
+        // 시험 principal과 검색 매개변수를 함께 보내 서로의 사용자 ID가 섞이지 않는지 확인한다.
         mockMvc.perform(get("/api/v1/users/search").param("publicId", "TCAT-00000002"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.resultCode").value(200))
@@ -78,6 +81,7 @@ class UserSearchControllerTest {
         verify(userSearchService, never()).searchByPublicId(anyLong(), anyString());
     }
 
+    // 지정한 내부 사용자 ID의 principal을 현재 테스트 요청에서 읽을 수 있게 인증 문맥에 넣는다.
     private void setAuthentication(Long userId) {
         User user = User.createLocalUser("test@example.com", "password", "testUser", Role.USER, "TCAT-00000001");
         user.setId(userId);

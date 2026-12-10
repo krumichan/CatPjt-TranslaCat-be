@@ -6,7 +6,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 @Configuration(proxyBeanMethods = false)
 class BoardSchedulerConfiguration {
-    // AI 응답을 기다리는 동안 다른 도메인의 예약 작업이 지연되지 않도록 번역용 스레드를 둔다.
+    // 번역 provider 대기를 다른 예약 작업과 분리하는 게시판 전용 스케줄러를 등록한다.
     @Bean(defaultCandidate = false)
     ThreadPoolTaskScheduler boardTranslationScheduler() {
         var scheduler = new ThreadPoolTaskScheduler();

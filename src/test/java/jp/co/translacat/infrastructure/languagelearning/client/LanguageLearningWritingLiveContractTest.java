@@ -32,6 +32,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * 별도 실행한 Ktor·FastAPI·scratch MySQL에 BE 전송/DTO를 실제 연결한다.
  */
 class LanguageLearningWritingLiveContractTest {
+    // 지정한 loopback 테스트 서비스와 격리 MySQL에서 사용자 준비, 작문 생성·제출, 읽기 모델까지 실제 BE 클라이언트로 검증한다.
     @Test
     void realBeClientUsesKtorPythonAndDatabase() throws Exception {
         // 준비: 이 검사는 명시된 loopback 테스트 서버에만 접속한다.
@@ -43,6 +44,8 @@ class LanguageLearningWritingLiveContractTest {
         assertEquals("127.0.0.1", target.getHost());
         assertTrue(target.getPort() > 0);
         assertTrue(Base64.getDecoder().decode(secret).length >= 32);
+
+        // 대상 원점과 테스트 키를 확인한 뒤에만 서비스 클라이언트를 만든다.
         var properties = new LanguageLearningClientProperties();
         properties.setUrl(url);
         properties.getInternalJwt().setSecretBase64(secret);
@@ -54,6 +57,8 @@ class LanguageLearningWritingLiveContractTest {
                 config.languageLearningRestClient(RestClient.builder(), properties), jwt, mapper);
         var settings = config.languageLearningSettingsClient(
                 config.languageLearningRestClient(RestClient.builder(), properties), jwt, mapper);
+
+        // 실행마다 새 사용자로 설정과 레벨 상태를 준비해 같은 사용자의 다른 테스트 기록이 결과에 섞이지 않게 한다.
         long userId = 1_000_000_000L + Math.floorMod(UUID.randomUUID().getLeastSignificantBits(), 1_000_000_000L);
         LocalDate day = LocalDate.now(ZoneId.of("Asia/Seoul"));
         settings.updateUserSettings(userId, new UserSettingUpdateRequestDto("ko", "en", "Asia/Seoul", 1));
@@ -128,6 +133,7 @@ class LanguageLearningWritingLiveContractTest {
         assertEquals((double) evaluation.overall(), history.getFirst().overallScore());
     }
 
+    // 지정한 사용자에게 작문을 시작할 수 있는 ACTIVE 레벨 상태를 기록한다. 실행 전용 스크래치 DB에서만 동작한다.
     private static void seedEligibleLearner(long userId) throws Exception {
         // 준비: Writing 이전에 완료된 Level Test의 ACTIVE 결과만 scratch DB에 합성한다.
         String jdbcUrl = System.getenv("LL_TEST_MYSQL_URL");
@@ -141,6 +147,8 @@ class LanguageLearningWritingLiveContractTest {
         assertTrue(jdbcUrl.matches("jdbc:mysql://127\\.0\\.0\\.1:" + testPort + "/translacat_ll_it_live_[0-9a-f]{8}"));
         assertNotNull(username);
         assertNotNull(password);
+
+        // 스키마와 포트 및 자격 증명을 검증한 뒤에만 연결해 사용자 한 명의 준비 상태를 기록한다.
         try (var connection = DriverManager.getConnection(jdbcUrl, username, password);
                 var statement = connection.prepareStatement("""
                      INSERT INTO language_learning_profile
@@ -154,8 +162,10 @@ class LanguageLearningWritingLiveContractTest {
         }
     }
 
+    // 기한 동안 읽기 콜백을 반복하고 준비 조건을 만족한 첫 결과를 반환한다. 기한 초과는 테스트 실패가 된다.
     private static <T> T waitFor(Duration timeout, java.util.function.Supplier<T> query,
             java.util.function.Predicate<T> ready) throws InterruptedException {
+        // 시스템 날짜 변화가 대기 시간에 영향을 주지 않도록 단조 시계로 한도를 고정한 뒤 준비 상태를 조회한다.
         long deadline = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadline) {
             T value = query.get();

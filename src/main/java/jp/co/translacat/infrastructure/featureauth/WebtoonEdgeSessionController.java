@@ -47,9 +47,15 @@ public class WebtoonEdgeSessionController {
     public ResponseEntity<Void> authorize(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(name = "X-API-KEY", required = false) String edgeKey) {
-        if (principal == null || principal.getId() == null || principal.getId() <= 0 || !principal.isEnabled()) {
+        // 전달할 소유자 ID는 Core 인증에서만 얻는다. 계정이 사용할 수 없는 상태면 입구 키 검사 전 401을 반환한다.
+        if (principal == null
+                || principal.getId() == null
+                || principal.getId() <= 0
+                || !principal.isEnabled()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();
         }
+
+        // 입구 키 형식을 먼저 확인한 뒤 설정값과 비교한다. 두 인증 모두 통과한 응답에서만 소유자 헤더를 보낸다.
         if (edgeKey == null || !KEY_FORMAT.matcher(edgeKey).matches()
                 || !MessageDigest.isEqual(key, edgeKey.getBytes(StandardCharsets.US_ASCII))) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();

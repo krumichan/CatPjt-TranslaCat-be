@@ -34,24 +34,41 @@ public class FriendRequestService {
     private final FriendService friendService;
     private final UserBlockService userBlockService;
 
+    /**
+     * 로그인 사용자와 대상 공개 ID로 친구 요청을 만들고 화면에 표시할 대기 상태와 상대 프로필을 반환한다.
+     * @param requesterUserId 인증된 발신자 ID
+     * @param request 수신자의 공개 ID가 포함된 전송 요청
+     * @return 저장된 대기 요청과 상대의 공개 프로필 요약
+     */
     @Transactional
     public FriendRequestResponseDto sendFriendRequest(Long requesterUserId, FriendRequestSendRequestDto request) {
         validateSendRequest(request);
 
+        // 요청 형태 검사를 마친 뒤 활성 사용자 두 명을 확인하고 저장할 대기 요청을 만든다.
         User requesterUser = getUser(requesterUserId);
         User receiverUser = getUserByPublicId(request.receiverPublicId());
 
         FriendRequest friendRequest = createPendingRequest(requesterUser, receiverUser);
 
+        // 요청 저장 결과를 얻은 뒤 수신자의 프로필을 읽어 발신자에게 전달한다.
         UserSummaryProfileResponseDto receiverProfile = userProfileQueryService.getSummaryByUser(receiverUser);
 
         return FriendRequestResponseDto.of(friendRequest, receiverProfile);
     }
 
+    /**
+     * 두 사용자에 대한 관계를 잠금 아래 검사하고 대기 요청을 하나 저장한다.
+     * @param requesterUser 요청을 보낼 사용자
+     * @param receiverUser 요청을 받을 다른 사용자
+     * @return 새로 저장된 대기 요청
+     * @throws BusinessException 사용자가 올바르지 않거나 차단·대기 요청·친구 관계가 있는 경우
+     */
     @Transactional
     public FriendRequest createPendingRequest(User requesterUser, User receiverUser) {
         // 서비스 직접 호출에서도 탈퇴와 새 요청 저장을 같은 사용자 행 잠금으로 직렬화한다.
-        if (requesterUser != null && receiverUser != null && requesterUser.getId() != null
+        if (requesterUser != null
+                && receiverUser != null
+                && requesterUser.getId() != null
                 && receiverUser.getId() != null) {
             boolean requesterFirst = requesterUser.getId() < receiverUser.getId();
             User first = UserAccountWriteFence.lock(entities, requesterFirst ? requesterUser : receiverUser);
@@ -59,6 +76,8 @@ public class FriendRequestService {
             requesterUser = requesterFirst ? first : second;
             receiverUser = requesterFirst ? second : first;
         }
+
+        // 확보한 최신 사용자로 입력을 검사한 뒤 차단 관계와 기존 요청·친구 관계를 조회한다.
         validateUsers(requesterUser, receiverUser);
         validateSelfRequest(requesterUser, receiverUser);
         validateBlockRelation(requesterUser, receiverUser);
@@ -88,6 +107,12 @@ public class FriendRequestService {
                 .toList();
     }
 
+    /**
+     * 권한을 확인하고 대기 요청을 수락한 뒤 같은 트랜잭션에서 친구 관계를 만든다.
+     * @param loginUserId 요청의 수신자로 인증된 사용자 ID
+     * @param requestId 처리할 대기 요청 ID
+     * @return 처리 후 양쪽 사용자와 요청 상태를 담은 목록 항목
+     */
     @Transactional
     public FriendRequestListItemResponseDto acceptFriendRequest(Long loginUserId, Long requestId) {
         FriendRequest friendRequest = getFriendRequest(requestId);
@@ -96,11 +121,18 @@ public class FriendRequestService {
 
         FriendRequest acceptedRequest = accept(friendRequest);
 
+        // 대기 상태가 수락으로 바뀔 수 있는 경우에만 관계를 만든다. 저장 오류는 같은 트랜잭션으로 전파된다.
         friendService.createFriend(acceptedRequest.getRequesterUser(), acceptedRequest.getReceiverUser());
 
         return toListItemResponse(acceptedRequest);
     }
 
+    /**
+     * 권한을 확인한 수신자의 대기 요청을 거절 상태로 변경한다.
+     * @param loginUserId 요청의 수신자로 인증된 사용자 ID
+     * @param requestId 처리할 대기 요청 ID
+     * @return 처리 후 양쪽 사용자와 요청 상태를 담은 목록 항목
+     */
     @Transactional
     public FriendRequestListItemResponseDto rejectFriendRequest(Long loginUserId, Long requestId) {
         FriendRequest friendRequest = getFriendRequest(requestId);
@@ -110,6 +142,12 @@ public class FriendRequestService {
         return toListItemResponse(reject(friendRequest));
     }
 
+    /**
+     * 권한을 확인한 발신자의 대기 요청을 취소 상태로 변경한다.
+     * @param loginUserId 요청의 발신자로 인증된 사용자 ID
+     * @param requestId 처리할 대기 요청 ID
+     * @return 처리 후 양쪽 사용자와 요청 상태를 담은 목록 항목
+     */
     @Transactional
     public FriendRequestListItemResponseDto cancelFriendRequest(Long loginUserId, Long requestId) {
         FriendRequest friendRequest = getFriendRequest(requestId);
@@ -142,6 +180,7 @@ public class FriendRequestService {
         return friendRequest;
     }
 
+    // 요청의 발신자·수신자를 각각 공개 프로필로 조회하고 저장 상태와 함께 목록 항목을 반환한다.
     private FriendRequestListItemResponseDto toListItemResponse(FriendRequest friendRequest) {
         UserSummaryProfileResponseDto requesterProfile =
                 userProfileQueryService.getSummaryByUser(friendRequest.getRequesterUser());

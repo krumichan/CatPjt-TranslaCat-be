@@ -34,6 +34,7 @@ class FriendRequestManageControllerTest {
     private FriendRequestController friendRequestController;
     private MockMvc mockMvc;
 
+    // 외부 서버 없이 실제 컨트롤러의 파라미터 바인딩과 인증 principal 해석을 시험할 MockMvc를 준비한다.
     @BeforeEach
     void setUp() {
         friendRequestService = mock(FriendRequestService.class);
@@ -49,6 +50,7 @@ class FriendRequestManageControllerTest {
         SecurityContextHolder.clearContext();
     }
 
+    // 수신자의 인증 ID로 받은 요청을 찾아 표준 응답에 두 사용자와 대기 상태가 포함되는지 검증한다.
     @Test
     @DisplayName("받은 친구 요청 목록 조회 API 테스트")
     void getReceivedPendingRequests() throws Exception {
@@ -69,6 +71,7 @@ class FriendRequestManageControllerTest {
         verify(friendRequestService).getReceivedPendingRequests(loginUserId);
     }
 
+    // 발신자의 인증 ID로 보낸 대기 목록을 읽고 양쪽 프로필의 방향이 유지되는지 검증한다.
     @Test
     @DisplayName("보낸 친구 요청 목록 조회 API 테스트")
     void getSentPendingRequests() throws Exception {
@@ -89,6 +92,7 @@ class FriendRequestManageControllerTest {
         verify(friendRequestService).getSentPendingRequests(loginUserId);
     }
 
+    // 수락 PATCH에서 로그인 수신자와 요청 ID를 서비스에 넘기고 수락 상태를 반환하는지 검증한다.
     @Test
     @DisplayName("친구 요청 수락 API 테스트")
     void acceptFriendRequest() throws Exception {
@@ -101,6 +105,7 @@ class FriendRequestManageControllerTest {
         when(friendRequestService.acceptFriendRequest(loginUserId, requestId)).thenReturn(response);
 
         // when & then
+        // 수신자의 시험 인증 상태를 이용해 경로 ID와 서비스 입력이 함께 전달되는지 확인한다.
         mockMvc.perform(patch("/api/v1/friend-requests/{requestId}/accept", requestId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.resultCode").value(200))
@@ -109,6 +114,7 @@ class FriendRequestManageControllerTest {
         verify(friendRequestService).acceptFriendRequest(loginUserId, requestId);
     }
 
+    // 거절 PATCH에서 로그인 수신자와 요청 ID가 사용되며 결과의 상태가 거절인지 검증한다.
     @Test
     @DisplayName("친구 요청 거절 API 테스트")
     void rejectFriendRequest() throws Exception {
@@ -129,6 +135,7 @@ class FriendRequestManageControllerTest {
         verify(friendRequestService).rejectFriendRequest(loginUserId, requestId);
     }
 
+    // 취소 PATCH에서 로그인 발신자와 요청 ID를 넘기고 취소 상태로 응답하는지 검증한다.
     @Test
     @DisplayName("친구 요청 취소 API 테스트")
     void cancelFriendRequest() throws Exception {
@@ -172,6 +179,7 @@ class FriendRequestManageControllerTest {
                 status == FriendRequestStatus.PENDING ? null : LocalDateTime.of(2026, 6, 28, 10, 5));
     }
 
+    // 지정한 내부 사용자 ID의 principal을 현재 테스트 요청에서 읽을 수 있게 인증 문맥에 넣는다.
     private void setAuthentication(Long userId) {
         User user = User.createLocalUser("test@example.com", "password", "testUser", Role.USER, "TCAT-00000001");
         user.setId(userId);

@@ -44,6 +44,7 @@ class PushInstallationInternalHttpTest {
     private MockMvc mvc;
     private PushInstallationService service;
 
+    // 고정 테스트 키와 전용 권한 설정을 주입해 실제 CHAT 보안 필터가 동작하는 웹 검증 문맥을 연다.
     @BeforeAll
     static void start() {
         // 준비: 실제 HMAC verifier와 filter chain만 사용하며 DB/remote/계정 설정은 로드하지 않는다.
@@ -61,6 +62,7 @@ class PushInstallationInternalHttpTest {
         if (context != null)
             context.close();
     }
+    // 호출 기록을 비운 모의 서비스와 실제 필터가 연결된 MockMvc를 각 테스트에 준비한다.
     @BeforeEach
     void prepare() {
         service = context.getBean(PushInstallationService.class);
@@ -71,6 +73,7 @@ class PushInstallationInternalHttpTest {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }
 
+    // 읽기·무효화 전용 범위가 지정된 두 요청을 허용하고 대상 응답에 공개 계약 밖의 sid나 증명이 빠지는지 검증한다.
     @Test
     void exact_scopes_allow_only_the_two_intended_operations() throws Exception {
         // 실행 / 검증
@@ -85,6 +88,8 @@ class PushInstallationInternalHttpTest {
                 .andExpect(jsonPath("$.body").doesNotExist())
                 .andExpect(jsonPath("$.targets[0].sid").doesNotExist())
                 .andExpect(jsonPath("$.targets[0].installationProof").doesNotExist());
+
+        // 조회 계약을 먼저 확인한 뒤 별도 무효화 서명을 사용해 두 범위가 독립적으로 작동하는지 확인한다.
         mvc.perform(post(INVALIDATE)
                             .servletPath(INVALIDATE)
                             .header("Authorization",
@@ -96,6 +101,7 @@ class PushInstallationInternalHttpTest {
         verify(service).invalidate(new Invalidate(ID, BINDING, 1, 1));
     }
 
+    // 부적합한 인증 범위·용도와 인증 누락·등록되지 않은 HTTP 메서드나 경로가 서비스에 도달하지 않는지 검증한다.
     @Test
     void wrong_scope_identity_token_user_token_missing_auth_and_method_do_not_reach_service() throws Exception {
         // 준비 / 실행 / 검증
@@ -123,6 +129,7 @@ class PushInstallationInternalHttpTest {
         verifyNoInteractions(service);
     }
 
+    // 유효한 서비스 자격을 제시하더라도 알 수 없는 필드·타입·후행 JSON은 고정 입력 오류로 처리하는지 검증한다.
     @Test
     void malformed_and_trailing_internal_json_are_rejected_with_fixed_errors() throws Exception {
         // 준비 / 실행 / 검증
@@ -147,6 +154,7 @@ class PushInstallationInternalHttpTest {
         return "{\"installationId\":\"" + ID + "\",\"accountBindingId\":\"" + BINDING
                 + "\",\"generation\":1,\"tokenVersion\":1}";
     }
+    // 지정한 권한 범위와 용도로 로컬 보안 필터 검증에 쓸 신규 시험 토큰을 서명한다.
     private static String token(String scope, String purpose) {
         Instant now = Instant.now();
         return Jwts.builder()

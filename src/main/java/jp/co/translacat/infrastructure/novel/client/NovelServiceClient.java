@@ -168,12 +168,18 @@ public class NovelServiceClient {
         return decoded;
     }
 
+    // 구성에서 지정한 소설 서비스 origin을 검증한다. 유효하지 않으면 구성값을 노출하지 않고 시작을 막는다.
     static URI validateBase(String value) {
         try {
             URI uri = URI.create(value);
             boolean local = java.util.Set.of("127.0.0.1", "localhost", "[::1]").contains(uri.getHost());
-            if (!("https".equals(uri.getScheme()) || (local && "http".equals(uri.getScheme()))) || uri.getHost() == null
-                    || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null
+
+            // 호출 경로는 클라이언트에서 별도로 구성하므로 주소에 경로나 다른 요청 정보를 허용하지 않는다.
+            if (!("https".equals(uri.getScheme()) || (local && "http".equals(uri.getScheme())))
+                    || uri.getHost() == null
+                    || uri.getUserInfo() != null
+                    || uri.getQuery() != null
+                    || uri.getFragment() != null
                     || !(uri.getPath().isEmpty() || uri.getPath().equals("/"))) {
                 throw new IllegalArgumentException();
             }

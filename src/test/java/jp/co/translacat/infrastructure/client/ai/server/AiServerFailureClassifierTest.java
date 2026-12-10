@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 class AiServerFailureClassifierTest {
+    // 회로 차단, 연결 거절, 타임아웃과 원격 5xx가 각각 지정된 인프라 오류 코드로 분류되는지 확인한다.
     @Test
     void classifiesRetryableInfrastructureFailures() {
         assertThat(AiServerFailureClassifier.classify(mock(CallNotPermittedException.class)))
@@ -27,6 +28,7 @@ class AiServerFailureClassifierTest {
         assertThat(AiServerFailureClassifier.classify(response(503))).isEqualTo(AiServerFailureCode.HTTP_5XX);
     }
 
+    // 원격 4xx, 응답 파싱 및 잘못된 인자 오류가 각각 최종 오류 유형으로 분류되는지 확인한다.
     @Test
     void classifiesTerminalProtocolAndConfigurationFailures() {
         assertThat(AiServerFailureClassifier.classify(new ExternalApiClient4xxException(response(422))))

@@ -41,13 +41,14 @@ public abstract class BaseContext<E> {
     }
 
     /**
-     * DB 데이터와 비교하여 원문(Ja)이 다른 필드(Dirty)만 리스트로 반환합니다.
-     * 원문이 같다면 기존 번역(Ko)을 즉시 채워넣습니다.
+     * 이전 이력과 원문을 비교해 다시 번역할 필드를 반환하고 재사용 가능한 Ja·Ko는 현재 필드에 복사한다.
+     * 원문이 비어 있으면 건너뛰며, 기존 원문이 같아도 번역 이력이 비어 있으면 재번역 대상으로 포함한다.
      */
     public List<TranslationUnit> compareAndGetDirtyUnits(E existing) {
         List<TranslationUnit> dirtyUnits = new ArrayList<>();
         List<TranslationComparison> translationComparisons = this.getTranslationComparisons(existing);
 
+        // 비교할 모든 필드를 먼저 구성한 뒤 이력 상태에 따라 재사용 또는 재번역을 선택한다.
         for (TranslationComparison translationComparison : translationComparisons) {
             this.syncOrCollect(dirtyUnits, translationComparison);
         }

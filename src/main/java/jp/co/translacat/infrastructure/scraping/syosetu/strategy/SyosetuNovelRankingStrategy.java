@@ -40,11 +40,15 @@ public class SyosetuNovelRankingStrategy implements NovelRankingStrategy {
         return String.format(pattern, urlArgs);
     }
 
+    /**
+     * 지정한 소설가가 되자 순위 페이지에서 원문의 작품과 이동 정보를 반환한다.
+     */
     @SneakyThrows
     @Override
     public NovelRankingContext scrape(String url) {
         String response = this.legacyApiClientFacade.get(url, String.class);
 
+        // 외부 본문을 받은 뒤 DOM으로 바꿔 플랫폼 순위 파서가 작품 순서와 페이지 정보를 읽도록 한다.
         Document document = Jsoup.parse(response);
 
         return syosetuParser.parseNovelRanking(document);

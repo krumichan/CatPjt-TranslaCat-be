@@ -61,6 +61,7 @@ class PushInstallationHttpTest {
     private Level oldLevel;
     private ListAppender<ILoggingEvent> logs;
 
+    // 실제 JWT와 로깅 필터를 준비하고 모의 설치 서비스 및 시험 인증 상태를 연결한다.
     @BeforeEach
     void prepare() {
         // 준비: 실제 서명 검증과 합성 repository를 쓰며 실제 계정/키/서버 설정은 로드하지 않는다.
@@ -81,6 +82,8 @@ class PushInstallationHttpTest {
                       .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                       .addFilters(new ApiLoggingFilter())
                       .build();
+
+        // HTTP 실행 경로를 연결한 뒤 운영 설정과 별개로 해당 필터의 시험 로그 수집 범위를 설정한다.
         logger = (Logger) LoggerFactory.getLogger(ApiLoggingFilter.class);
         oldLevel = logger.getLevel();
         logger.setLevel(Level.INFO);
@@ -89,6 +92,7 @@ class PushInstallationHttpTest {
         logger.addAppender(logs);
     }
 
+    // 테스트가 사용한 로그 수집기, 원래 로그 수준과 사용자 인증 문맥을 복구한다.
     @AfterEach
     void cleanup() {
         logger.detachAppender(logs);
@@ -97,6 +101,7 @@ class PushInstallationHttpTest {
         SecurityContextHolder.clearContext();
     }
 
+    // 푸시 등록 응답에는 바인딩 정보만 나오고 등록과 해제 모두 서버에서 검증한 사용자와 sid를 사용하는지 검증한다.
     @Test
     void public_response_contains_only_binding_metadata_and_delete_uses_validated_actor() throws Exception {
         // 실행
@@ -108,6 +113,8 @@ class PushInstallationHttpTest {
                              .andExpect(header().string("Cache-Control", "no-store"))
                              .andExpect(jsonPath("$.body.installationId").value(ID))
                              .andReturn();
+
+        // 등록 결과를 보관한 뒤 더 높은 세대로 같은 설치를 해제해 인증 주체가 유지되는지 확인한다.
         mvc.perform(delete(BASE + ID)
                             .header("Authorization", "Bearer " + access)
                             .contentType("application/json")
@@ -123,6 +130,7 @@ class PushInstallationHttpTest {
         assertRedacted();
     }
 
+    // 등록에 사용할 수 없는 JWT와 헤더 누락을 서비스 호출 전에 통일된 인증 오류로 거부하는지 검증한다.
     @Test
     void refresh_legacy_missing_mismatched_or_revoked_access_cannot_register() throws Exception {
         // 준비
@@ -147,6 +155,7 @@ class PushInstallationHttpTest {
         assertRedacted();
     }
 
+    // 형식·스키마·크기·후행 데이터가 잘못된 JSON마다 고정 오류를 반환하며 토큰과 증명을 기록하지 않는지 검증한다.
     @ParameterizedTest
     @ValueSource(strings = {"malformed", "duplicate", "wrong-type", "extra-owner", "oversize", "trailing"})
     void rejected_json_never_reflects_or_logs_proof_token_or_parser_detail(String fixture) throws Exception {
@@ -174,6 +183,7 @@ class PushInstallationHttpTest {
         assertRedacted();
     }
 
+    // 서비스 예외와 입력 바인딩 예외를 서로 정해진 오류로 매핑하고 내부 값은 응답과 로그에서 제외하는지 검증한다.
     @Test
     void unexpected_service_failure_and_validation_exception_are_fixed_and_secret_safe() throws Exception {
         // 준비
@@ -188,12 +198,15 @@ class PushInstallationHttpTest {
                              .andExpect(jsonPath("$.body.errorCode").value("PUSH_REGISTRY_UNAVAILABLE"))
                              .andReturn();
         assertThat(result.getResponse().getContentAsString()).doesNotContain(TOKEN, PROOF, "IllegalStateException");
+
+        // 서비스 실패 계약을 먼저 확인하고 바인딩 실패용 시험 경로도 독립적으로 호출한다.
         mvc.perform(post(BASE + "validation-probe").contentType("application/json").content(json()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.body.errorCode").value("PUSH_INVALID_INPUT"));
         assertRedacted();
     }
 
+    // 컨테이너가 해석한 푸시 경로를 기준으로 인코딩된 원래 경로까지 개인정보 보호 대상으로 처리하는지 검증한다.
     @ParameterizedTest
     @ValueSource(strings = {"/api/v1/users/me/%70ush-installations/", "/api/v1/%75sers/me/push-installations/"})
     void decoded_servlet_path_is_redacted_even_when_raw_uri_percent_encodes_prefix(String rawPrefix) throws Exception {
@@ -214,6 +227,7 @@ class PushInstallationHttpTest {
                 .allMatch(value -> !value.contains(ID));
     }
 
+    // 두 내부 푸시 경로에서 원래 URI와 해석한 경로를 바꿔도 헤더 밖 요청·응답이나 쿼리 값이 로그에 남지 않는지 검증한다.
     @ParameterizedTest
     @ValueSource(strings = {"push-targets/query", "push-installations/invalidate"})
     void internal_push_raw_and_decoded_paths_never_log_request_response_or_uri_markers(String operation)
@@ -260,6 +274,7 @@ class PushInstallationHttpTest {
 
     @RestController
     static class ValidationProbe {
+        // Spring의 입력 검증 예외를 그대로 만들고 시험 토큰이 에러 처리에 전달되도록 구성한다.
         @PostMapping("/api/v1/users/me/push-installations/validation-probe")
         void invalid() throws Exception {
             var body = new Put("expo", TOKEN, "android", "development", PROJECT, PROOF, 1);

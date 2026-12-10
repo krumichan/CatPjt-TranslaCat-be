@@ -184,6 +184,7 @@ public class ExternalApiClient {
         return executePostOnce(uri, body, headers, responseType);
     }
 
+    // 헤더와 JSON 본문으로 POST를 한 번 전송하고 지정 타입으로 읽는다. 4xx 예외만 공용 분류 예외로 변환한다.
     private <T, R> R executePostOnce(String uri, T body, Map<String, String> headers, Class<R> responseType) {
         try {
             return webClient.post()
@@ -194,6 +195,7 @@ public class ExternalApiClient {
                     .bodyToMono(responseType)
                     .block();
         } catch (org.springframework.web.reactive.function.client.WebClientResponseException e) {
+            // 사용자 입력 또는 원격 인증 계열을 구분하도록 HTTP 4xx만 전용 오류로 포장한다.
             if (e.getStatusCode().is4xxClientError()) {
                 throw new ExternalApiClient4xxException(e);
             }
@@ -219,7 +221,7 @@ public class ExternalApiClient {
     }
 
     /**
-     * Retry를 적용하지 않는 단발 Binary GET.
+     * 바이너리 GET을 재전송 없이 수행한다. 성공 본문은 크기를 제한해 읽으며 빈 응답은 길이 0으로 반환한다.
      */
     @CircuitBreaker(name = "externalApiClient", fallbackMethod = "getBytesFallback")
     public byte[] getBytesOnce(String uri, Map<String, String> headers) {
@@ -230,6 +232,8 @@ public class ExternalApiClient {
                     if (!response.statusCode().is2xxSuccessful()) {
                         return response.createException().flatMap(Mono::error);
                     }
+
+                    // 성공 상태를 확인한 뒤 상한 내 버퍼만 모으고 복사 후에는 참조를 해제한다.
                     return DataBufferUtils.join(response.bodyToFlux(DataBuffer.class), MAX_BINARY_RESPONSE_BYTES)
                             .map(buffer -> {
                                 try {
@@ -251,6 +255,7 @@ public class ExternalApiClient {
         throw new ExternalApiInvocationException(errorMessage, throwable);
     }
 
+    // 출력용 헤더 복사본을 만들고 민감한 이름의 값만 고정 표식으로 바꾼다. 원본 Map은 송신용으로 유지된다.
     private Map<String, String> sanitizeHeaders(Map<String, String> headers) {
         if (headers == null || headers.isEmpty()) {
             return Map.of();
@@ -279,6 +284,7 @@ public class ExternalApiClient {
         return "multipart(parts=" + multipartData.keySet() + ")";
     }
 
+    // HTTP·회로 차단·연결 실패의 요약 문자열을 만든다. 그 밖의 예외는 기존 메시지를 반환한다.
     private String getErrorMessage(Throwable t) {
         if (t instanceof ExternalApiClient4xxException clientError) {
             var e = clientError.getResponseException();
@@ -296,6 +302,7 @@ public class ExternalApiClient {
         return t.getMessage();
     }
 
+    // 빈 오류 본문은 고정 표식으로, 나머지는 단일 줄과 최대 로그 길이로 정리한다.
     private String summarizeErrorResponseBody(String responseBody) {
         if (responseBody == null || responseBody.isBlank()) {
             return "empty";

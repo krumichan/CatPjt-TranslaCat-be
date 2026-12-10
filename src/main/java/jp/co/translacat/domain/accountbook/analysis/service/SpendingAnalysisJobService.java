@@ -55,19 +55,23 @@ public class SpendingAnalysisJobService {
     public record View(long id, LocalDate periodStart, LocalDate periodEndExclusive, Status status, boolean canCancel,
             boolean requestedByMe, String analysisId, String errorCode) {}
 
+    /** 접근 가능한 가계부에 분석을 예약한다. 분석 중인 작업이 있는 장부에서는 충돌로 응답한다. */
     public View enqueue(long bookId, long userId, Request request) {
         return view(submit(bookId, userId, request, null), userId);
     }
 
+    /** 동기 응답이 필요한 클라이언트에 완료 결과를 반환한다. 처리 중 취소되면 충돌 오류를 낸다. */
     public Response runLegacy(long bookId, long userId, Request request) {
         // 기존 모바일 POST 응답 형식과 지문 검사를 보존하며 같은 DB 슬롯을 사용한다.
         var job = submit(bookId, userId, request, Instant.now().plus(LEASE));
         return execute(job, true);
     }
 
+    // 요청 기간을 먼저 계산한다. 실행권 기한이 없으면 처리 대기로, 있으면 동기 작업으로 장부에 등록한다.
     private Job submit(long bookId, long userId, Request request, Instant leaseUntil) {
         var range = SpendingAnalysisPeriods.resolve(request);
         try {
+            // 장부에 접근할 수 있는지 트랜잭션 안에서 검사하고 같은 경계에서 장부별 실행 슬롯을 만든다.
             return Objects.requireNonNull(tx.execute(transaction -> {
                 access.getAccessibleAccountBook(bookId, userId);
                 return store.insert(bookId, userId, request, range, leaseUntil);
@@ -77,6 +81,7 @@ public class SpendingAnalysisJobService {
         }
     }
 
+    /** 장부의 활성 작업을 우선 반환한다. 없으면 원래 요청자의 최근 작업을 반환하며 둘 다 없으면 null이다. */
     public View current(long bookId, long userId) {
         access.getAccessibleAccountBook(bookId, userId);
         return store.active(bookId)
@@ -85,11 +90,13 @@ public class SpendingAnalysisJobService {
                 .orElse(null);
     }
 
+    /** 조회 가능한 장부의 지정 작업을 반환하며, 장부 범위에 해당 번호가 없으면 미발견 오류를 낸다. */
     public View get(long bookId, long userId, long jobId) {
         access.getAccessibleAccountBook(bookId, userId);
         return view(find(bookId, jobId), userId);
     }
 
+    /** 현재 장부 소유자의 취소를 반영하고 작업 상태를 반환한다. 소유자가 아니면 접근이 가능한 구성원도 취소할 수 없다. */
     public View cancel(long bookId, long userId, long jobId) {
         return tx.execute(transaction -> {
             // 요청자 본인이라도 현재 가계부 소유자가 아니면 취소할 수 없다.
@@ -98,6 +105,7 @@ public class SpendingAnalysisJobService {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "ANALYSIS_CANCEL_FORBIDDEN");
             }
 
+            // 작업 행 잠금으로 완료와 취소를 순서대로 반영한 뒤, 같은 트랜잭션에서 실제 상태를 다시 읽는다.
             var job = lock(bookId, jobId);
             store.cancel(job.id());
             return view(lock(bookId, jobId), userId);
@@ -119,9 +127,11 @@ public class SpendingAnalysisJobService {
                 bookId, userId, AccountBookMemberRole.OWNER);
     }
 
+    // 현재 상태와 소유자가 취소할 수 있는지 확인한다. 실패 세부 코드는 작업을 시작한 사용자에게만 반환한다.
     private View view(Job job, long userId) {
         boolean canCancel =
-                (job.status() == Status.QUEUED || job.status() == Status.RUNNING) && isOwner(job.bookId(), userId);
+                (job.status() == Status.QUEUED || job.status() == Status.RUNNING)
+                        && isOwner(job.bookId(), userId);
         return new View(job.id(), job.start(), job.endExclusive(), job.status(), canCancel, job.requestedBy() == userId,
                 job.analysisId(), job.requestedBy() == userId ? job.errorCode() : null);
     }
@@ -130,6 +140,7 @@ public class SpendingAnalysisJobService {
         store.expire(Instant.now());
     }
 
+    // 다음 대기 작업을 읽고 저장소의 실행권을 얻은 작업만 처리한다. 다른 워커가 먼저 받았으면 실행하지 않는다.
     void runNext() {
         var job = store.nextQueued().orElse(null);
         if (job != null && store.claim(job.id(), Instant.now().plus(LEASE))) {
@@ -137,6 +148,7 @@ public class SpendingAnalysisJobService {
         }
     }
 
+    // 현재 작업으로 외부 분석을 실행한다. 실행권이 유효한 완료만 이력과 알림에 기록하고, 구형 요청의 응답 계약은 계속 적용한다.
     private Response execute(Job job, boolean legacy) {
         try {
             var request = store.request(job.id());
@@ -146,6 +158,8 @@ public class SpendingAnalysisJobService {
             // 공급자 호출은 트랜잭션 밖에서 진행하고, 취소·만료를 확인한 뒤에만 시작한다.
             var result = analysis.generate(job.bookId(), job.requestedBy(), request, legacy,
                     () -> store.canCallProvider(job.id(), Instant.now().plus(PROVIDER_BUDGET)));
+
+            // 외부 호출 뒤 접근과 완료 조건을 다시 확인한다. 분석 중 취소된 결과가 새 이력이나 알림이 되지 않게 한다.
             boolean committed = Boolean.TRUE.equals(tx.execute(transaction -> {
                 access.getAccessibleAccountBook(job.bookId(), job.requestedBy());
                 if (!store.complete(job.id(), result.analysisId(), Instant.now()))
@@ -178,6 +192,7 @@ public class SpendingAnalysisJobService {
         }
     }
 
+    // UI가 구분할 수 있는 공개 오류만 남기고 나머지는 공통 분석 실패 코드로 바꾼다.
     private static String errorCode(RuntimeException error) {
         if (error instanceof ResponseStatusException status && status.getReason() != null) {
             return switch (status.getReason()) {

@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NovelTranslationBoundaryTest {
+    // 이전 직접 호출 이름과 입력 한 건으로 들어와도 AI 서버 구현만 호출되며 다른 제공자는 사용하지 않는지 검증한다.
     @Test
     void singleItemAndLegacyDirectEntryUseOnlyAiServer() {
         // 준비: 구 제공자가 등록되어 있어도 소량 요청을 우회시키면 안 된다.
@@ -33,6 +34,7 @@ class NovelTranslationBoundaryTest {
         verify(legacy, never()).executeTranslation(anyList(), any(), any());
     }
 
+    // AI 서버의 오류 객체를 호출자에게 그대로 전파하고 구 제공자로 같은 요청을 다시 보내지 않는지 검증한다.
     @Test
     void providerFailurePropagatesWithoutFallbackOrEmptySuccess() {
         // 준비
@@ -52,6 +54,7 @@ class NovelTranslationBoundaryTest {
         verify(legacy, never()).executeTranslation(anyList(), any(), any());
     }
 
+    // 두 번째 문장의 잘못된 응답이 있으면 첫 번째 문장의 기존 정상 번역도 그대로 남는지 검증한다.
     @Test
     void malformedBatchNeverPartiallyMutatesSource() {
         // 준비: 첫 값은 정상이어도 뒤의 잘못된 값 때문에 전체 청크는 실패한다.

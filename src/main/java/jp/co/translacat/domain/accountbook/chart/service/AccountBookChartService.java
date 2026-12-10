@@ -27,9 +27,11 @@ public class AccountBookChartService {
     private final AccountBookTransactionRepository accountBookTransactionRepository;
     private final AccountBookMonthlyGoalQueryService accountBookMonthlyGoalQueryService;
 
+    /** 閲覧可能な帳簿について指定年の収入、支出、差額と目標を月ごとに返す。取引がない月は金額を 0 にする。 */
     public AccountBookMonthlyChartResponseDto getMonthlyChart(Long accountBookId, Integer year, Long userId) {
         accountBookAccessService.validateAccessible(accountBookId, userId);
 
+        // 閲覧できる帳簿に絞った後、年の開始以上・翌年の開始未満の範囲を取得する。
         LocalDate startDate = Year.of(year).atMonth(1).atDay(1);
         LocalDate endDate = startDate.plusYears(1);
 
@@ -47,6 +49,7 @@ public class AccountBookChartService {
             }
         }
 
+        // 目標は取引とは別に得る。取引がない月も 12 か月の同じ位置に表示する。
         Map<Integer, BigDecimal> goalAmountMap =
                 accountBookMonthlyGoalQueryService.getGoalAmountMap(accountBookId, year);
 
@@ -68,6 +71,7 @@ public class AccountBookChartService {
         return new AccountBookMonthlyChartResponseDto(year, months);
     }
 
+    /** 指定月または全期間の支出をカテゴリ別に集計し、帳簿の閲覧権限があるユーザーへ返す。 */
     public AccountBookRankingChartResponseDto getCategoryChart(
             Long accountBookId, Integer year, Integer month, Long userId) {
         accountBookAccessService.validateAccessible(accountBookId, userId);
@@ -81,6 +85,7 @@ public class AccountBookChartService {
         return toRankingChartResponse(year, month, aggregates);
     }
 
+    /** 指定月または全期間の支出を店舗別に集計し、帳簿の閲覧権限があるユーザーへ返す。 */
     public AccountBookRankingChartResponseDto getStoreChart(
             Long accountBookId, Integer year, Integer month, Long userId) {
         accountBookAccessService.validateAccessible(accountBookId, userId);
@@ -94,6 +99,7 @@ public class AccountBookChartService {
         return toRankingChartResponse(year, month, aggregates);
     }
 
+    // 集計全体の合計を分母にして、各項目の支出割合を付ける。結果の並びは集計側の順序を使う。
     private AccountBookRankingChartResponseDto toRankingChartResponse(
             Integer year, Integer month, List<AccountBookRankingChartAggregateDto> aggregates) {
         BigDecimal totalAmount = aggregates.stream()
@@ -111,6 +117,7 @@ public class AccountBookChartService {
         return new AccountBookRankingChartResponseDto(year, month, totalAmount, items);
     }
 
+    // 合計が 0 なら 0 を返す。割合は百分率で小数点以下二桁に丸める。
     private BigDecimal calculatePercentage(BigDecimal amount, BigDecimal totalAmount) {
         if (totalAmount.compareTo(BigDecimal.ZERO) == 0) {
             return BigDecimal.ZERO;
@@ -119,6 +126,7 @@ public class AccountBookChartService {
         return amount.multiply(BigDecimal.valueOf(100)).divide(totalAmount, 2, RoundingMode.HALF_UP);
     }
 
+    // 両方未指定なら期間条件なし。一方だけの場合は拒否し、指定月の末端には翌月の開始を使う。
     private ChartDateRange resolveDateRange(Integer year, Integer month) {
         if (year == null && month == null) {
             return new ChartDateRange(null, null);

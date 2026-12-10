@@ -59,7 +59,7 @@ public class ResponseUtil {
      * =============================== */
 
     /**
-     * 단순 메시지 기반 에러 응답
+     * 명시 코드가 없는 오류 응답에 예외 클래스명을 넣는다. 디버그 요청에서만 스택 정보를 채운다.
      */
     public <T> ResponseDto<T> error(int status, String message, Throwable th, boolean debug) {
         String path = ServletRequestUtil.getRequestURI();
@@ -70,7 +70,7 @@ public class ResponseUtil {
     }
 
     /**
-     * 에러코드 포함 에러 응답
+     * 호출자가 지정한 오류 코드와 현재 요청 URI를 공통 봉투에 넣는다. 스택 포함 여부는 debug로 제어한다.
      */
     public <T> ResponseDto<T> error(int status, String message, String errorCode, Throwable th, boolean debug) {
         String path = ServletRequestUtil.getRequestURI();
@@ -83,6 +83,7 @@ public class ResponseUtil {
      *  PRIVATE CORE
      * =============================== */
 
+    // 공통 응답 메타데이터와 본문을 묶는다. 서블릿 요청 컨텍스트가 없는 호출의 GUID는 null로 남는다.
     private <T> ResponseDto<T> buildResponse(Integer resultCode, String message, final T body) {
         RequestContextDto contextVo = ServletRequestUtil.getServletRequestContextVo();
         String guid = contextVo != null ? contextVo.getGuid() : null;

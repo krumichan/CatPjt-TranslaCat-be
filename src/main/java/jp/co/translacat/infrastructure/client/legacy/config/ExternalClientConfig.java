@@ -12,6 +12,7 @@ import java.time.Duration;
 
 @Configuration
 public class ExternalClientConfig {
+    /** 리디렉션을 허용하고 60초 응답 제한과 문서 요청용 기본 헤더를 사용하는 프록시 전용 WebClient를 등록한다. */
     @Bean
     @Qualifier("googleProxyWebClient")
     public WebClient googleProxyWebClient() {

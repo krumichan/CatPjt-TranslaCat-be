@@ -29,6 +29,7 @@ def require(condition: bool, case: str, reason: str) -> None:
 
 def workflow_program() -> str:
     # 실제 checkout 없는 Actions run 블록을 추출한다. 병합 구현을 테스트에 복제하지 않는다.
+    # 배포 workflow의 실제 병합 함수 본문을 추출한다. Secret과 SSH 준비 사이의 작업 순서도 확인한다.
     lines = WORKFLOW.read_text(encoding='utf-8').splitlines()
     marker = '      - name: Merge public account deletion flags'
     starts = [index for index, line in enumerate(lines) if line == marker]
@@ -52,6 +53,8 @@ def workflow_program() -> str:
         if line and not line.startswith('          '):
             break
         body.append(line[10:] if line else '')
+
+    # YAML 들여쓰기를 제거한 뒤 표현식이 없는 Python으로 컴파일해 본문 경계를 확인한다.
     program = '\n'.join(body) + '\n'
     require('${{' not in program, 'workflow', 'expressions must not enter executable source')
     compile(program, '<workflow-account-deletion-merge>', 'exec')
@@ -60,6 +63,7 @@ def workflow_program() -> str:
 
 def probe(source: str, original: str | bytes, overrides: dict[str, str], work_dir: Path | None):
     # 준비: 실제 환경/Secret 대신 완전히 격리한 합성 매핑만 자식 Python에 전달한다.
+    # 입력 env 바이트와 공개 플래그를 자식 Python에 주입하고 종료·출력 및 변경 여부를 돌려준다.
     with tempfile.TemporaryDirectory(prefix='account-deletion-env-', dir=work_dir) as temporary:
         folder = Path(temporary)
         destination = folder / 'github-env'
@@ -81,6 +85,7 @@ def probe(source: str, original: str | bytes, overrides: dict[str, str], work_di
 
 
 def main() -> None:
+    # 합성 입력으로 배포 플래그 병합의 승인·거부 사례를 실행하고 선택적으로 결과를 저장한다.
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--work-dir', type=Path)
     parser.add_argument('--report', type=Path)
@@ -90,6 +95,7 @@ def main() -> None:
     source = workflow_program()
     results = []
 
+    # 정상 입력에서 최종 Base64 바이트와 마스킹이 기대대로 바뀌는지 검사한다.
     def accepted(case: str, original: str, overrides: dict[str, str], expected: str) -> None:
         # 검증: 다른 Secret 원문·구분자·마지막 LF를 보존하고 최종 Base64를 새로 마스킹한다.
         process, output = probe(source, original, overrides, options.work_dir)
@@ -103,6 +109,7 @@ def main() -> None:
             require(sum(line.startswith(name + '=') for line in expected.split('\n')) == 1, case, 'flag is duplicated')
         results.append({'case': case, 'status': 'PASS'})
 
+    # 잘못된 값은 기존 파일과 stdout을 건드리지 않고 고정 오류 코드만 출력해야 한다.
     def rejected(case: str, original: str | bytes, overrides: dict[str, str], code: str) -> None:
         # 검증: 잘못된 값과 중복은 출력 파일을 열기 전에 원문 없는 고정 오류로 거부한다.
         process, output = probe(source, original, overrides, options.work_dir)

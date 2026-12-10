@@ -22,6 +22,7 @@ class VoiceLanguageRetryTest {
     private final VoiceSegmentRepository segments = mock(VoiceSegmentRepository.class);
     private final VoiceTranslationRetryQueryService retry = new VoiceTranslationRetryQueryService(segments);
 
+    // 언어 실패 코드별로 이력에 같은 코드를 남기고 소유자의 번역 재시도에는 RETRY_NOT_ALLOWED를 반환하는지 검증한다.
     @ParameterizedTest
     @ValueSource(
             strings = {"VOICE_AI_LANGUAGE_MISMATCH", "VOICE_AI_UNSUPPORTED_LANGUAGE", "VOICE_AI_LANGUAGE_UNDETERMINED"})
@@ -35,8 +36,9 @@ class VoiceLanguageRetryTest {
         when(segments.findBySession_IdAndChannelAndUtteranceSequence("voice", VoiceChannel.REMOTE, 1))
                 .thenReturn(Optional.of(segment));
         var mapper = new ObjectMapper();
-        var finals = new VoiceFinalResultCommandService(sessions, segments, mock(VoiceUsageLedgerRepository.class),
-                mock(VoiceStreamCommandService.class), mapper, mock(VoiceSourceReadingService.class));
+        var finals = new VoiceFinalResultCommandService(
+                sessions, segments, mock(VoiceUsageLedgerRepository.class), mock(VoiceStreamCommandService.class),
+                mapper, mock(VoiceSourceReadingService.class));
         var event = mapper.createObjectNode();
         event.put("sourceText", "A rejected utterance");
         event.putObject("error").put("stage", "LANGUAGE").put("code", code);
@@ -48,6 +50,8 @@ class VoiceLanguageRetryTest {
 
         // 검증: 이력을 다시 열어도 언어 거절을 일반 번역 재시도로 우회할 수 없다.
         verify(segment).markTranslationFailed(code);
+
+        // 저장된 상태를 다시 조회하도록 스텁을 전환해 재접속 뒤에도 같은 제약이 적용되는지 확인한다.
         when(segment.getStatus()).thenReturn(VoiceSegmentStatus.TRANSLATION_FAILED);
         when(segment.getErrorCode()).thenReturn(code);
         when(segments.findByIdAndSession_IdAndSession_User_Id(2L, "voice", 1L)).thenReturn(Optional.of(segment));
@@ -56,6 +60,7 @@ class VoiceLanguageRetryTest {
                         error -> assertThat(error.getErrorCode()).isEqualTo(VoiceErrorCode.RETRY_NOT_ALLOWED));
     }
 
+    // 신뢰도 0.9로 감지된 일본어 번역을 재시도하며 이전 채널 영어 잠금보다 발화 언어를 우선하는지 검증한다.
     @Test
     void autoLanguageSwitchRetryUsesConfidentDetectedLanguageBeforeOldLock() {
         // 준비: 채널 대표 언어는 영어지만 이번 문장은 일본어로 확실하게 감지됐다.
@@ -71,6 +76,7 @@ class VoiceLanguageRetryTest {
         assertThat(context.sourceLanguage()).isEqualTo("ja");
     }
 
+    // 신뢰도 수치와 채널 잠금이 없는 일본어 발화도 재시도 문맥으로 복원하는지 검증한다.
     @Test
     void trustedJapaneseDetectionWithoutNumericConfidenceCanRetryWithoutLock() {
         // 준비: 운영 STT는 일본어를 신뢰하지만 confidence 숫자와 채널 lock을 보내지 않는다.
@@ -85,6 +91,7 @@ class VoiceLanguageRetryTest {
         assertThat(context.sourceLanguage()).isEqualTo("ja");
     }
 
+    // 신뢰도 없는 일본어가 영어 잠금과 충돌하면 RETRY_LANGUAGE_UNAVAILABLE을 반환하는지 검증한다.
     @Test
     void missingConfidenceAndConflictingOldLockCannotGuessRetryLanguage() {
         // 준비: 이전 연결의 영어 잠금과 현재 일본어 감지가 다르고 신뢰 여부는 저장되지 않았다.
@@ -99,6 +106,7 @@ class VoiceLanguageRetryTest {
                         error -> assertThat(error.getErrorCode()).isEqualTo(VoiceErrorCode.RETRY_LANGUAGE_UNAVAILABLE));
     }
 
+    // 신뢰도 수치가 없어도 일본어 감지와 잠금이 일치하면 일본어로 재시도하는지 검증한다.
     @Test
     void missingConfidenceWithMatchingLockCanRetryJapanese() {
         // 준비: 수동 일본어 또는 동일한 AUTO 잠금과 현재 감지가 일치한다.
@@ -111,9 +119,10 @@ class VoiceLanguageRetryTest {
         assertThat(retry.prepare(1L, "voice", 2L).sourceLanguage()).isEqualTo("ja");
     }
 
+    // 일본어 감지 신뢰도가 임계값 미만이면 저장된 지원 언어 잠금을 재시도 입력으로 쓰는지 검증한다.
     @Test
     void uncertainDetectionFallsBackToSupportedLock() {
-        // 준비
+        // 일본어 감지 신뢰도만 낮추고 영어 잠금을 남겨 대체 경로가 선택되도록 준비한다.
         var segment = retryableSegment();
         when(segment.getDetectedLanguage()).thenReturn("ja");
         when(segment.getLanguageConfidence()).thenReturn(0.49);
@@ -123,9 +132,10 @@ class VoiceLanguageRetryTest {
         assertThat(retry.prepare(1L, "voice", 2L).sourceLanguage()).isEqualTo("en");
     }
 
+    // 저신뢰 발화에 보완할 채널 잠금이 없으면 언어 오류로 재시도를 종료하는지 검증한다.
     @Test
     void uncertainDetectionWithoutLockCannotBeRetried() {
-        // 준비
+        // 같은 낮은 신뢰도를 사용하되 채널 잠금을 설정하지 않아 대체할 언어를 없앤다.
         var segment = retryableSegment();
         when(segment.getDetectedLanguage()).thenReturn("ja");
         when(segment.getLanguageConfidence()).thenReturn(0.49);
@@ -136,6 +146,7 @@ class VoiceLanguageRetryTest {
                         error -> assertThat(error.getErrorCode()).isEqualTo(VoiceErrorCode.RETRY_LANGUAGE_UNAVAILABLE));
     }
 
+    // 높은 신뢰도로 감지된 미지원 언어에는 다른 지원 언어 잠금으로 번역을 시작하지 않는지 검증한다.
     @Test
     void knownUnsupportedLanguageCannotFallBackToAnOldSupportedLock() {
         // 준비: 기존 데이터에 비지원 언어가 남아 있어도 과거 영어 lock으로 번역하지 않는다.
@@ -150,6 +161,7 @@ class VoiceLanguageRetryTest {
                         error -> assertThat(error.getErrorCode()).isEqualTo(VoiceErrorCode.RETRY_LANGUAGE_UNAVAILABLE));
     }
 
+    // 미지원 감지에 신뢰도 수치가 없어도 이전 일본어 잠금으로 대체할 수 없는지 검증한다.
     @Test
     void unsupportedDetectionWithoutConfidenceStillCannotUseOldLock() {
         // 준비: 비지원 언어에는 confidence가 없어도 과거 일본어 잠금을 적용하면 안 된다.
@@ -163,6 +175,7 @@ class VoiceLanguageRetryTest {
                         error -> assertThat(error.getErrorCode()).isEqualTo(VoiceErrorCode.RETRY_LANGUAGE_UNAVAILABLE));
     }
 
+    // 소유자 1의 세그먼트 2를 일반 번역 타임아웃으로 등록하고 언어 필드는 각 테스트에서 설정할 수 있도록 반환한다.
     private VoiceSegment retryableSegment() {
         var segment = mock(VoiceSegment.class);
         when(segment.getStatus()).thenReturn(VoiceSegmentStatus.TRANSLATION_FAILED);

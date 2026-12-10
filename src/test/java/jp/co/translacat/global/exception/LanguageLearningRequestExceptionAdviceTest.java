@@ -30,13 +30,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class LanguageLearningRequestExceptionAdviceTest {
     private static final String PATH = "/api/v1/admin/language-learning/system-keywords";
 
+    // 잘못된 열거값의 실제 HTTP 요청이 400 고정 코드로 끝나며 원문이 응답에 노출되거나 facade에 전달되지 않는지 검증한다.
     @Test
     void invalidEnumReturnsSafe400BeforeFacadeCall() throws Exception {
         // 준비: 실제 관리자 Controller와 기존 전역 예외 처리기를 함께 연결한다.
         var facade = mock(LanguageLearningKeywordFacade.class);
         var mvc = mvc(facade);
 
-        // 실행
+        // 실제 컨트롤러가 JSON을 바인딩하도록 호출해 입력 파싱 단계의 실패를 확인한다.
         var result = mvc.perform(post(PATH)
                                          .contentType(MediaType.APPLICATION_JSON)
                                          .content("{\"text\":\"synthetic-private-input\",\"type\":\"WORD\"}"))
@@ -52,13 +53,14 @@ class LanguageLearningRequestExceptionAdviceTest {
         verifyNoInteractions(facade);
     }
 
+    // 파싱할 수 없는 JSON도 값 검증과 같은 안전한 오류 코드를 반환하고 facade를 호출하지 않는지 검증한다.
     @Test
     void malformedJsonReturnsSameSafeContract() throws Exception {
         // 준비
         var facade = mock(LanguageLearningKeywordFacade.class);
         var mvc = mvc(facade);
 
-        // 실행
+        // 열거 검증까지 가지 않는 잘린 JSON을 보내 파싱 오류의 응답을 확인한다.
         var result = mvc.perform(post(PATH)
                                          .contentType(MediaType.APPLICATION_JSON)
                                          .content("{\"text\":\"synthetic-private-input\","))
@@ -66,18 +68,19 @@ class LanguageLearningRequestExceptionAdviceTest {
                              .andExpect(jsonPath("$.body.errorCode").value("LANGUAGE_LEARNING_REQUEST_INVALID"))
                              .andReturn();
 
-        // 검증
+        // 응답에 원문이 없고 바인딩 실패 이후에 업무가 실행되지 않았는지 확인한다.
         assertThat(result.getResponse().getContentAsString()).doesNotContain("synthetic-private-input");
         verifyNoInteractions(facade);
     }
 
+    // 정상 열거값은 기존 컨트롤러와 합성 사용자 900의 facade 호출로 이어지는지 검증한다.
     @Test
     void validEnumStillReachesExistingFacade() throws Exception {
         // 준비
         var facade = mock(LanguageLearningKeywordFacade.class);
         var mvc = mvc(facade);
 
-        // 실행
+        // 정상 JSON에만 응답 핸들러를 통과할 DTO가 만들어지는지 비교한다.
         mvc.perform(post(PATH)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"text\":\"Synthetic\",\"type\":\"VOCABULARY\"}"))
@@ -98,10 +101,13 @@ class LanguageLearningRequestExceptionAdviceTest {
                 .andExpect(jsonPath("$.body.errorCode").value(""));
     }
 
+    // 실제 LL 컨트롤러·비대상 컨트롤러와 전역·기능 예외 처리를 같은 단독 MVC에 등록한다. 인증 인자에는 합성 주체를 주입한다.
     private MockMvc mvc(LanguageLearningKeywordFacade facade) {
         var user = mock(User.class);
         when(user.getId()).thenReturn(900L);
         var principal = new UserPrincipal(user);
+
+        // 인증 대역을 준비한 뒤 두 예외 처리 범위를 같이 등록해 기능 바인딩 오류와 공통 오류를 비교한다.
         return MockMvcBuilders
                 .standaloneSetup(new AdminLanguageLearningKeywordController(facade), new UnrelatedController())
                 .setControllerAdvice(new ApiExceptionAdvice(), new LanguageLearningRequestExceptionAdvice())

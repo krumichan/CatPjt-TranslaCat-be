@@ -26,6 +26,7 @@ public class AiGeminiClient {
         return call(rule, data, null);
     }
 
+    /** Gemini에 시스템규칙과 사용자 데이터를 전송한다. 스키마가 있을 때 JSON으로 요청하며, 결과가 없으면 빈 문자열이고 호출 예외는 전파한다. */
     @RateLimiter(name = "geminiLimiter")
     public String call(String rule, String data, String schema) {
         try {
@@ -37,10 +38,11 @@ public class AiGeminiClient {
                 optionsBuilder.responseMimeType(MediaType.TEXT_PLAIN_VALUE);
             }
 
+            // 스키마와 MIME 형식을 먼저 결정한 뒤 요청을 시작해 응답 해석 기준을 고정한다.
             var response =
                     chatClient.prompt().system(rule).user(data).options(optionsBuilder.build()).call().chatResponse();
 
-            // 2. 응답 메타데이터 및 결과 로깅
+            // 응답이 있을 때만 메타데이터를 확인하고 모델의 원래 텍스트를 반환한다.
             if (response.getResult() != null) {
                 var metadata = response.getResult().getOutput().getMetadata();
                 log.info("Gemini Response Metadata: {}", metadata);
@@ -62,6 +64,7 @@ public class AiGeminiClient {
         }
     }
 
+    // 레거시 Gemini 클라이언트 초기 설정에서 사용하는 공급자별 콘텐츠 설정 값을 구성한다.
     private List<GoogleGenAiSafetySetting> safetySettings() {
         return List.of(new GoogleGenAiSafetySetting(GoogleGenAiSafetySetting.HarmCategory.HARM_CATEGORY_HARASSMENT,
                                GoogleGenAiSafetySetting.HarmBlockThreshold.BLOCK_NONE,

@@ -45,6 +45,7 @@ public class SupportNotificationService {
         return new HashSet<>(notificationRepository.findUnreadTargetIds(actorId, type, ids));
     }
 
+    /** 호출자가 받은 알림을 읽음으로 처리한다. 이미 읽었어도 성공하며 다른 수신자의 알림은 조회 실패로 처리한다. */
     @Transactional
     public boolean markRead(Long actorId, Long notificationId) {
         // 이미 읽은 알림은 성공으로 처리하되 타인의 알림은 변경하지 않는다.
@@ -52,6 +53,7 @@ public class SupportNotificationService {
             throw SupportException.notFound();
         }
 
+        // 수신자 소유권을 확인한 뒤 동일 조건으로 일괄 갱신 SQL에 넘긴다.
         notificationRepository.markRead(actorId, notificationId, LocalDateTime.now());
         return true;
     }

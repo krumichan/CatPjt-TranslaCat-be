@@ -41,6 +41,7 @@ public class SupportNoticeService {
                 .toList();
     }
 
+    /** 호출자 계정의 해당 공지를 영구 숨김으로 표시한다. 이미 숨긴 공지라면 행을 추가하지 않고 성공한다. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean dismiss(Long actorId, Long noticeId) {
         // 공지 잠금 이후 최신 숨김 행을 확인하여 여러 기기의 동시 요청도 한 번만 저장한다.
@@ -55,6 +56,7 @@ public class SupportNoticeService {
         return true;
     }
 
+    /** 공지와 호출자의 알림 읽음을 함께 처리한다. 조회만으로 영구 숨김을 추가하지 않는다. */
     @Transactional
     public NoticeResponseDto detail(Long actorId, Long noticeId) {
         // 공지 변경 알림과 상세 읽음 처리가 교차하지 않도록 같은 행을 잠근다.
@@ -64,6 +66,7 @@ public class SupportNoticeService {
         return NoticeResponseDto.from(notice);
     }
 
+    /** 관리자가 새 공지를 발행한다. 긴급 공지의 알림은 공지와 같은 트랜잭션에 저장한다. */
     @Transactional
     public NoticeResponseDto create(Long actorId, NoticeWriteRequestDto request) {
         // 관리자 권한을 확인하고 긴급 공지와 알림을 함께 저장한다.
@@ -71,6 +74,7 @@ public class SupportNoticeService {
         SupportNotice notice = noticeRepository.saveAndFlush(
                 SupportNotice.create(actor, request.title().strip(), request.content().strip(), request.noticeType()));
 
+        // 공지를 먼저 저장해 새 ID를 확보한 뒤 긴급일 때만 알림을 작성한다.
         if (notice.getNoticeType() == NoticeType.URGENT) {
             notificationService.broadcastNotice(actorId, notice.getId(), notice.getTitle());
         }
@@ -78,11 +82,14 @@ public class SupportNoticeService {
         return NoticeResponseDto.from(notice);
     }
 
+    /** 관리자가 기존 공지를 갱신한다. 일반에서 긴급으로 바뀔 때에만 새 알림이 생성된다. */
     @Transactional
     public NoticeResponseDto update(Long actorId, Long noticeId, NoticeWriteRequestDto request) {
         // 단순 내용 수정은 재알림하지 않고 일반 공지가 긴급 공지로 바뀔 때만 보낸다.
         accessService.admin(actorId);
         SupportNotice notice = lockedNotice(noticeId);
+
+        // 현재 공지를 잠근 뒤 수정 전 종류로 새 알림 여부를 결정한다.
         boolean newlyUrgent = notice.getNoticeType() != NoticeType.URGENT && request.noticeType() == NoticeType.URGENT;
         notice.update(request.title().strip(), request.content().strip(), request.noticeType());
         noticeRepository.flush();
@@ -94,6 +101,7 @@ public class SupportNoticeService {
         return NoticeResponseDto.from(notice);
     }
 
+    /** 관리자가 공지를 삭제한다. 연결된 알림과 계정별 숨김 이력도 같은 트랜잭션에서 삭제한다. */
     @Transactional
     public boolean delete(Long actorId, Long noticeId) {
         // 삭제한 공지의 알림과 계정별 숨김 이력도 같은 트랜잭션에서 정리한다.

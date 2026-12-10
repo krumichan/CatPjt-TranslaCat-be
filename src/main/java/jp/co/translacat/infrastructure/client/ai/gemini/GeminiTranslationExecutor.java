@@ -37,11 +37,14 @@ public class GeminiTranslationExecutor extends AbstractTranslationExecutor {
         return this.executeTranslation(sourceList, rule, null);
     }
 
+    /** 기존 Gemini 호출 경로에서 규칙별 청크 크기로 병렬 번역한다. 각 청크의 출력을 부모 클래스에서 검증하고 정렬 기준이 있으면 적용한다. */
     @Override
     public <T extends Translatable> List<T> executeTranslation(
             List<T> sourceList, AiRuleType rule, Comparator<T> comparator) {
         log.info("[Gemini-Direct] Internal parallel processing with sorting. Size: {}", sourceList.size());
         AiGeminiConstant.InternalInfo info = AiGeminiConstant.internalMap.get(rule);
+
+        // 규칙의 배치 크기를 확정한 뒤 각 청크를 동일 부모 검증 경로에 넘긴다.
         return batchProcessor.processParallel(sourceList, info.batchSize(), batch -> {
             try {
                 return super.executeTranslation(batch, rule);
@@ -51,6 +54,7 @@ public class GeminiTranslationExecutor extends AbstractTranslationExecutor {
         }, comparator);
     }
 
+    /** Gemini의 문자열 배열 응답을 역직렬화한다. 실패한 청크는 기존 진단을 기록한 뒤 빈 결과를 반환한다. */
     @Override
     protected List<String> doTranslate(List<String> texts, AiRuleType rule) {
         String requestJson = "";
@@ -59,15 +63,15 @@ public class GeminiTranslationExecutor extends AbstractTranslationExecutor {
         try {
             this.semaphoreAcquire();
 
-            // 1. JSON 변환
+            // 세마포어를 얻은 청크부터 문자열을 JSON으로 변환한다.
             requestJson = jsonParser.toJson(texts);
 
-            // 2. 직접 API 호출 (기존 로직 유지)
+            // 정해진 응답 스키마를 사용해 호출하고 반환값에서 JSON 배열만 추출한다.
             AiGeminiConstant.InternalInfo info = AiGeminiConstant.internalMap.get(rule);
             String response = aiGeminiClient.call(info.rule(), requestJson, AiGeminiConstant.STRING_LIST_SCHEMA);
             responseJson = AiResponseUtil.extractJsonArray(response);
 
-            // 3. 결과 파싱하여 리스트로 반환 (나머지 검증은 부모가 해줌)
+            // 문자열 목록을 만든 뒤 개수와 텍스트 검증은 호출한 부모 경로에서 수행한다.
             return jsonParser.parseToList(responseJson, String.class);
 
         } catch (Exception e) {

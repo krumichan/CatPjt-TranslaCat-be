@@ -40,6 +40,7 @@ class FriendRequestManageServiceTest {
 
     @InjectMocks private FriendRequestService friendRequestService;
 
+    // 수신자 ID를 기준으로 미처리 요청을 조회하고 목록에 두 사용자의 방향과 대기 상태가 유지되는지 검증한다.
     @Test
     @DisplayName("받은 PENDING 친구 요청 목록 조회")
     void getReceivedPendingRequests() {
@@ -63,6 +64,7 @@ class FriendRequestManageServiceTest {
         assertThat(responses.get(0).status()).isEqualTo(FriendRequestStatus.PENDING);
     }
 
+    // 발신자 ID로 조회한 대기 목록에서 요청 방향과 수신자 공개 요약이 보존되는지 검증한다.
     @Test
     @DisplayName("보낸 PENDING 친구 요청 목록 조회")
     void getSentPendingRequests() {
@@ -86,6 +88,7 @@ class FriendRequestManageServiceTest {
         assertThat(responses.get(0).status()).isEqualTo(FriendRequestStatus.PENDING);
     }
 
+    // 수신자에게 수락을 허용하며 수락 시각과 기존 양쪽 사용자로 만든 친구 관계를 함께 확인한다.
     @Test
     @DisplayName("친구 요청 수락 시 친구 관계를 생성한다")
     void acceptFriendRequest() {
@@ -104,9 +107,11 @@ class FriendRequestManageServiceTest {
         assertThat(response.status()).isEqualTo(FriendRequestStatus.ACCEPTED);
         assertThat(response.respondedAt()).isNotNull();
 
+        // 상태와 시각을 확인한 뒤 원래 요청 양쪽의 친구 관계를 만드는 호출이 있었는지 대조한다.
         verify(friendService).createFriend(requester, receiver);
     }
 
+    // 발신자가 같은 요청을 수락하려 해도 수신자 오류로 중단되고 친구 관계는 생성되지 않는지 검증한다.
     @Test
     @DisplayName("친구 요청 수신자가 아니면 수락할 수 없다")
     void failToAcceptWhenNotReceiver() {
@@ -125,6 +130,7 @@ class FriendRequestManageServiceTest {
         verify(friendService, never()).createFriend(any(User.class), any(User.class));
     }
 
+    // 수신자의 거절은 처리 시각을 반환하지만 친구 관계를 저장하지 않는지 검증한다.
     @Test
     @DisplayName("친구 요청 거절")
     void rejectFriendRequest() {
@@ -146,6 +152,7 @@ class FriendRequestManageServiceTest {
         verify(friendService, never()).createFriend(any(User.class), any(User.class));
     }
 
+    // 발신자의 취소는 취소 상태를 반환하고 친구 관계 생성은 호출하지 않는지 검증한다.
     @Test
     @DisplayName("친구 요청 취소")
     void cancelFriendRequest() {
@@ -167,6 +174,7 @@ class FriendRequestManageServiceTest {
         verify(friendService, never()).createFriend(any(User.class), any(User.class));
     }
 
+    // 같은 요청의 수신자도 발신자 대신 취소할 수 없는지 검증한다.
     @Test
     @DisplayName("친구 요청 발신자가 아니면 취소할 수 없다")
     void failToCancelWhenNotRequester() {
@@ -183,6 +191,7 @@ class FriendRequestManageServiceTest {
                 .satisfies(exception -> assertThat(exception.getErrorCode()).isEqualTo("FRIEND_REQUEST_NOT_REQUESTER"));
     }
 
+    // 수락된 행을 다시 거절하려는 요청이 정의된 재처리 오류로 실패하는지 검증한다.
     @Test
     @DisplayName("이미 처리된 요청은 수락/거절/취소할 수 없다")
     void failWhenAlreadyProcessedRequest() {
@@ -212,6 +221,7 @@ class FriendRequestManageServiceTest {
                         receiver.getId(), receiver.getPublicId(), receiver.getUsername(), null));
     }
 
+    // 역할이 USER인 모의 사용자에 지정된 ID, 이메일, 닉네임과 공개 번호를 설정한다.
     private User createUser(Long id, String email, String username, String publicId) {
         User user = User.createLocalUser(email, "password", username, Role.USER, publicId);
         user.setId(id);

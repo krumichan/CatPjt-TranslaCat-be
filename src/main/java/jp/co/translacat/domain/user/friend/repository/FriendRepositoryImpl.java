@@ -13,6 +13,12 @@ import java.util.Optional;
 public class FriendRepositoryImpl implements FriendRepositoryCustom {
     private final JPAQueryFactory queryFactory;
 
+    /**
+     * 복원 후보를 포함한 양방향 친구 관계를 조회한다.
+     * @param userId1 첫 사용자 ID
+     * @param userId2 두 번째 사용자 ID
+     * @return 같은 사용자 조합의 관계 또는 빈 값
+     */
     @Override
     public Optional<Friend> findByUserIds(Long userId1, Long userId2) {
         QFriend friend = QFriend.friend;
@@ -22,6 +28,12 @@ public class FriendRepositoryImpl implements FriendRepositoryCustom {
         return Optional.ofNullable(result);
     }
 
+    /**
+     * 논리 삭제를 제외한 친구 관계를 조회한다.
+     * @param userId1 첫 사용자 ID
+     * @param userId2 두 번째 사용자 ID
+     * @return 두 사람의 활성 관계 또는 빈 값
+     */
     @Override
     public Optional<Friend> findActiveByUserIds(Long userId1, Long userId2) {
         QFriend friend = QFriend.friend;
@@ -33,6 +45,12 @@ public class FriendRepositoryImpl implements FriendRepositoryCustom {
         return Optional.ofNullable(result);
     }
 
+    /**
+     * 두 사용자 간 활성 친구 여부를 조회한다.
+     * @param userId1 첫 사용자 ID
+     * @param userId2 두 번째 사용자 ID
+     * @return 활성 행이 하나라도 있으면 true
+     */
     @Override
     public boolean existsActiveByUserIds(Long userId1, Long userId2) {
         QFriend friend = QFriend.friend;

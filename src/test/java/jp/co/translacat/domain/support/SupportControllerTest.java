@@ -40,6 +40,7 @@ class SupportControllerTest {
     @MockitoBean SupportMessageService messages;
     @MockitoBean SupportNotificationService notifications;
 
+    // 익명 요청이 문의·개인 메시지·알림 목록에서 401로 거절되고 업무 서비스에 도달하지 않는지 검증한다.
     @Test
     void anonymousCannotReadSupport() throws Exception {
         // 실행 및 검증
@@ -49,6 +50,7 @@ class SupportControllerTest {
         verifyNoInteractions(inquiries, messages, notifications);
     }
 
+    // 일반 계정의 공지 발행·개인 메시지 발송·수신자 검색 요청을 403으로 차단하고 서비스 호출을 만들지 않는지 검증한다.
     @Test
     void normalUserCannotPublishNoticesSendMessagesOrSearchRecipients() throws Exception {
         // 준비
@@ -71,6 +73,7 @@ class SupportControllerTest {
         verifyNoInteractions(notices, messages);
     }
 
+    // 공백인 문의 제목과 제한을 넘은 답변 본문이 입력 검사에서 400이 되며 저장 서비스가 실행되지 않는지 검증한다.
     @Test
     void blankAndOversizedInputsAreRejectedBeforePersistence() throws Exception {
         // 준비
@@ -93,6 +96,7 @@ class SupportControllerTest {
         verifyNoInteractions(inquiries);
     }
 
+    // 목록 쿼리와 상태 변경 본문의 잘못된 열거값이 각각 400으로 종료되는지 검증한다.
     @Test
     void invalidEnumsReturnBadRequestInsteadOfServerError() throws Exception {
         // 실행 및 검증
@@ -106,6 +110,7 @@ class SupportControllerTest {
         verifyNoInteractions(inquiries);
     }
 
+    // 요청에 다른 사용자 ID를 추가해도 인증 주체의 문의 목록만 조회하며 기존 응답 봉투를 유지하는지 검증한다.
     @Test
     void queryUsesAuthenticatedIdentityAndExistingEnvelope() throws Exception {
         // 준비
@@ -121,6 +126,7 @@ class SupportControllerTest {
         verify(inquiries).list(7L, null, "", 0, 20);
     }
 
+    // 닫힌 문의에 보낸 답변이 409와 SUPPORT_INQUIRY_CLOSED를 유지하는지 검증한다.
     @Test
     void closedInquiryErrorKeepsConflictStatus() throws Exception {
         // 준비
@@ -135,6 +141,7 @@ class SupportControllerTest {
                 .andExpect(jsonPath("$.body.errorCode").value("SUPPORT_INQUIRY_CLOSED"));
     }
 
+    // 익명 사용자의 긴급 목록·숨김 요청이 서비스 호출 전에 모두 401로 거절되는지 검증한다.
     @Test
     void urgentAndDismissEndpointsRequireAuthentication() throws Exception {
         // 실행 및 검증
@@ -143,6 +150,7 @@ class SupportControllerTest {
         verifyNoInteractions(notices);
     }
 
+    // 쿼리나 본문에 다른 사용자 ID가 있어도 긴급 공지 조회와 숨김 서비스에는 항상 인증된 계정 ID만 전달되는지 검증한다.
     @Test
     void usersCanFetchAndDismissOnlyAsAuthenticatedIdentity() throws Exception {
         // 준비
@@ -164,6 +172,7 @@ class SupportControllerTest {
         verify(notices).dismiss(7L, 12L);
     }
 
+    // 공지 생성·수정에서 이전 중요도만 있거나 알 수 없는 공지 유형을 보내면 서비스 호출 전에 400이 되는지 검증한다.
     @Test
     void noticeTypeIsRequiredAndRejectsUnknownValues() throws Exception {
         // 준비
@@ -184,6 +193,7 @@ class SupportControllerTest {
         verifyNoInteractions(notices);
     }
 
+    // 관리자의 긴급 공지 생성이 지정 DTO를 전달하고 기존 결과 봉투의 201과 현재 noticeType을 반환하는지 검증한다.
     @Test
     void administratorCreatesTypedNoticeWithoutLegacyImportanceField() throws Exception {
         // 준비
@@ -203,6 +213,7 @@ class SupportControllerTest {
         verify(notices).create(7L, request);
     }
 
+    // 고정 계정 7에 원하는 역할을 부여하여 MockMvc의 요청 인증 처리기로 반환한다.
     private RequestPostProcessor actor(Role role) {
         User actor = User.createLocalUser("support@test.invalid", "password", "테스트", role, "support-user");
         actor.setId(7L);

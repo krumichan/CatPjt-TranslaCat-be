@@ -29,6 +29,7 @@ public class BaseAuditable extends Base {
         this.fillUpdatedBy();
     }
 
+    // 현재 인증 감사 주체를 기록한다. 인증이 없거나 조회할 수 없으면 영속화를 계속하고 SYSTEM을 남긴다.
     private void fillUpdatedBy() {
         try {
             this.updatedBy = SecurityUtil.getAuditorIdentity();

@@ -13,6 +13,7 @@ import java.util.List;
 public class LanguageService {
     private final LanguageRepository languageRepository;
 
+    /** 저장소 순서와 표시 이름을 유지한 읽기 전용 언어 목록을 반환한다. 영어가 없는 경우에는 마지막에 기본 영어 표시를 추가한다. */
     public List<RespLanguageDto> languages() {
         // 기존 목록의 순서와 표시명을 보존한다. 조회 요청에서 기준 데이터를 쓰지 않는다.
         List<RespLanguageDto> languages =

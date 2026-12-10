@@ -23,7 +23,8 @@ public class NovelGatewayProperties {
      * 탈퇴 단계가 사용하는 private origin을 반환한다. 접수한 단계의 처리 중에는 입구 복구 후에도 설정을 유지한다.
      * 원격 쓰기를 켜려면 탈퇴 자격이 필요하며 두 자격을 같은 값으로 설정하면 기동을 거부한다.
      *
-     * @return 탈퇴 설정이 없고 원격 쓰기도 꺼져 있으면 null
+     * @return 검증한 원격 주소. 탈퇴 설정이 없고 원격 쓰기도 꺼져 있으면 null
+     * @throws IllegalStateException 원격 쓰기에 필요한 자격이 없거나 자격·대상 주소 설정이 유효하지 않을 때
      */
     public URI deletionOrigin() {
         if (accountDeletionToken == null || accountDeletionToken.isEmpty()) {
@@ -32,6 +33,8 @@ public class NovelGatewayProperties {
             }
             return null;
         }
+
+        // 원격 탈퇴가 구성된 경우 별도 자격을 확인한다. 검증에 성공한 경우에만 원격 주소를 반환한다.
         if (!accountDeletionToken.matches("[!-~]{32,256}") || accountDeletionToken.equals(secretBase64)) {
             throw new IllegalStateException("Invalid Novel account deletion credentials.");
         }

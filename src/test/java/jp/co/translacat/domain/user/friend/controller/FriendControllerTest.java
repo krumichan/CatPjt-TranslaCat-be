@@ -33,6 +33,7 @@ class FriendControllerTest {
     private FriendController friendController;
     private MockMvc mockMvc;
 
+    // 외부 서버 없이 실제 컨트롤러의 파라미터 바인딩과 인증 principal 해석을 시험할 MockMvc를 준비한다.
     @BeforeEach
     void setUp() {
         friendService = mock(FriendService.class);
@@ -48,6 +49,7 @@ class FriendControllerTest {
         SecurityContextHolder.clearContext();
     }
 
+    // 친구 목록 응답이 로그인 사용자를 기준으로 하고 상대의 ID·공개 번호·닉네임을 포함하는지 검증한다.
     @Test
     @DisplayName("친구 목록 조회 API 테스트")
     void getFriends() throws Exception {
@@ -73,6 +75,7 @@ class FriendControllerTest {
         verify(friendService).getFriends(loginUserId);
     }
 
+    // 로그인 사용자가 경로 ID의 친구 관계를 제거하면 서비스에 둘의 ID가 전달되는지 검증한다.
     @Test
     @DisplayName("친구 삭제 API 테스트")
     void deleteFriend() throws Exception {
@@ -82,6 +85,7 @@ class FriendControllerTest {
         setAuthentication(loginUserId);
 
         // when & then
+        // 상대 사용자 ID는 경로의 값으로 보내고 서비스에서 호출자 ID와 함께 받은 것을 확인한다.
         mockMvc.perform(delete("/api/v1/friends/{friendUserId}", friendUserId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.resultCode").value(200))
@@ -112,6 +116,7 @@ class FriendControllerTest {
         verify(friendService, never()).deleteFriend(anyLong(), anyLong());
     }
 
+    // 지정한 내부 사용자 ID의 principal을 현재 테스트 요청에서 읽을 수 있게 인증 문맥에 넣는다.
     private void setAuthentication(Long userId) {
         User user = User.createLocalUser("test@example.com", "password", "testUser", Role.USER, "TCAT-00000001");
         user.setId(userId);

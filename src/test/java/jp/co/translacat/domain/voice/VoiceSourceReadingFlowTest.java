@@ -30,6 +30,7 @@ class VoiceSourceReadingFlowTest {
     private final VoiceStreamContext context = new VoiceStreamContext(1L, "session", VoiceChannel.REMOTE, "connection",
             VoiceMode.MEDIA, VoiceSourceLanguageMode.AUTO, null, "ja", "ko", "{}", 0);
 
+    // 같은 발화의 확정·완료 이벤트를 처리해 두 공개 응답과 두 저장 호출에 BE에서 계산한 읽기가 들어가는지 검증한다.
     @Test
     void finalAndCompletedEventsReplaceAiReadingsBeforeRelayAndPersistence() throws Exception {
         // 준비: AI가 보낸 읽기와 BE의 Sudachi 결과를 일부러 다르게 만든다.
@@ -51,13 +52,15 @@ class VoiceSourceReadingFlowTest {
         completed.put("translatedText", "도쿄");
         completed.putObject("latency").put("aiTotalAfterSpeechMs", 25);
 
-        // 실행
+        // 한 연결의 확정 이벤트를 먼저 처리해 같은 발화 번호의 완료 이벤트가 실제 도착 순서를 따르게 한다.
         var finalEvent = mapper.readTree(processor.process(relay, transcript.toString()).publicJson());
         var completedEvent = mapper.readTree(processor.process(relay, completed.toString()).publicJson());
 
         // 검증: 처음 보이는 확정 카드와 마지막 완료 카드 모두 로컬 읽기만 가진다.
         assertThat(finalEvent.path("sourceReadingTokens")).isEqualTo(local);
         assertThat(completedEvent.path("sourceReadingTokens")).isEqualTo(local);
+
+        // 공개 JSON을 검사한 뒤 저장 서비스의 인수도 잡아 화면과 이력이 다른 읽기를 사용하지 않는지 확인한다.
         var savedFinal = ArgumentCaptor.forClass(com.fasterxml.jackson.databind.JsonNode.class);
         verify(finals).persistTranscriptFinal(eq(context), savedFinal.capture(), eq(1L));
         assertThat(savedFinal.getValue().path("sourceReadingTokens")).isEqualTo(local);
@@ -66,6 +69,7 @@ class VoiceSourceReadingFlowTest {
         assertThat(savedCompleted.getValue().path("sourceReadingTokens")).isEqualTo(local);
     }
 
+    // 활성 세션의 확정 원문만 저장한 시점에도 세그먼트가 읽기를 보유하며 flush까지 수행되는지 검증한다.
     @Test
     void transcriptFinalSavesReadingsBeforeTranslationFinishes() throws Exception {
         // 준비: 트랜잭션의 저장 경계만 실제 구현으로 실행한다.
@@ -93,6 +97,7 @@ class VoiceSourceReadingFlowTest {
         verify(segments).saveAndFlush(stored);
     }
 
+    // 번역 재시도가 성공하고 로컬 읽기 분석이 비면 검증된 저장 읽기를 넘기며 AI 응답 읽기는 조회하지 않는지 검증한다.
     @Test
     void retryIgnoresAiReadingTokensAndPreservesValidStoredReadingsOnLocalFailure() throws Exception {
         // 준비: 재시도 번역은 성공하지만 일시적으로 로컬 읽기 분석이 빈 목록을 돌려준다.
@@ -121,6 +126,7 @@ class VoiceSourceReadingFlowTest {
         verify(response, never()).sourceReadingTokens();
     }
 
+    // 지정한 종류와 ID로 같은 발화의 AI 이벤트를 만들고 식별 가능한 잘못된 읽기를 넣어 반환한다.
     private ObjectNode event(String type, String eventId) {
         ObjectNode event = mapper.createObjectNode();
         event.put("type", type);
@@ -132,17 +138,21 @@ class VoiceSourceReadingFlowTest {
         event.put("detectedLanguage", "ja");
         event.put("languageConfidence", 0.95);
         event.put("lockedLanguage", "ja");
+
+        // 발화의 원문을 먼저 채운 뒤 어긋난 읽기를 넣어 교체 여부를 확인할 수 있게 한다.
         event.set("sourceReadingTokens",
                 mapper.createArrayNode().addObject().put("surface", "wrong").put("reading", "wrong"));
         return event;
     }
 
+    // BE에서 생성한 결과로 모의 처리할 東京 표면형과 히라가나 읽기를 새 배열로 반환한다.
     private ArrayNode localReadings() {
         ArrayNode tokens = mapper.createArrayNode();
         tokens.addObject().put("surface", "東京").put("reading", "とうきょう");
         return tokens;
     }
 
+    // 이벤트 처리 테스트에서 연결을 만들 때 쓸 고정 정책을 반환한다.
     private VoicePolicyProperties policy() {
         return new VoicePolicyProperties(
                 3_600_000, 7_200_000, 6_400, 3_000, 100, 30, 3_000, 10, 3, 25_000, 90, 300, 250, 10_000, 0.8, 0.85, 3);

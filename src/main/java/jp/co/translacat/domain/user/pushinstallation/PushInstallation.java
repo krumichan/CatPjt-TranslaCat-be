@@ -36,6 +36,7 @@ public class PushInstallation {
     @Column(name = "created_at", nullable = false, updatable = false) private Instant createdAt;
     @Column(name = "updated_at", nullable = false) private Instant updatedAt;
 
+    // 설치 고유 ID와 증명 지문을 가진 저장 전 엔티티를 만든다. 호출자가 활성 또는 삭제 상태를 이어서 채운다.
     static PushInstallation create(String id, String proofHash, Instant now) {
         var row = new PushInstallation();
         row.installationId = id;
@@ -44,6 +45,7 @@ public class PushInstallation {
         return row;
     }
 
+    // 호출자 잠금에서 승인한 계정 바인딩·세대·토큰 버전을 받아 현재 푸시 설정을 활성화한다.
     void put(PushInstallationDtos.Actor actor, PushInstallationDtos.Put request, String binding, long version,
             String mutationHash, String key, Instant now) {
         userId = actor.userId();
@@ -52,6 +54,8 @@ public class PushInstallation {
         generation = request.generation();
         tokenVersion = version;
         lastMutationHash = mutationHash;
+
+        // 바인딩과 변경 이력을 기록한 뒤 발송에 사용할 환경과 주소 정보를 채운다.
         provider = request.provider();
         expoPushToken = request.expoPushToken();
         tokenKey = key;
@@ -62,6 +66,7 @@ public class PushInstallation {
         updatedAt = now;
     }
 
+    // 현재 계정의 설치를 비활성화하고 나중에 이전 등록·삭제를 구분할 세대와 지문을 유지한다.
     void delete(PushInstallationDtos.Actor actor, long acceptedGeneration, String mutationHash, String binding,
             Instant now) {
         userId = actor.userId();
@@ -74,6 +79,7 @@ public class PushInstallation {
         disable(now);
     }
 
+    // 발송 주소와 유일 키를 비워 기존 설치의 발송을 중단한다. 세대와 바인딩 정보는 유지한다.
     void disable(Instant now) {
         enabled = false;
         expoPushToken = null;

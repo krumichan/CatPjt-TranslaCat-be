@@ -35,6 +35,7 @@ RETIRED_AVAILABILITY_KEYS = (
 )
 
 
+# 정규 HTTPS origin 문자열이면 True를 돌려준다. 포트·호스트 파싱이나 정규 형식이 맞지 않으면 False다.
 def canonical_https_origin(raw: str) -> bool:
     # 패턴·인증·경로를 받지 않는다. 브라우저가 보내는 소문자 host와 정규 port/IP 표기만 허용한다.
     if not raw or not raw.isascii() or any(ord(char) <= 32 or ord(char) >= 127 for char in raw):
@@ -60,6 +61,7 @@ def canonical_https_origin(raw: str) -> bool:
                 return False
             canonical_host = host
 
+        # IP 또는 DNS 형식이 확정되면 원래 문자열과 비교해 이미 정규 표기인지 판단한다.
         expected = 'https://' + canonical_host + (':' + str(port) if port is not None else '')
         return raw == expected
     except ValueError:
@@ -73,6 +75,7 @@ def valid_cors_allowed_origins(raw: str, frontend: str) -> bool:
             and frontend in origins and all(canonical_https_origin(origin) for origin in origins))
 
 
+# 선택 푸시 설정의 조합과 값 범위를 검사한다. 허용하면 None, 거절하면 값을 포함하지 않는 코드다.
 def push_settings_error(values: dict[str, str]) -> str | None:
     # 공개 푸시 설정은 완전체 또는 명시 OFF만 받는다. 값을 trim하거나 다른 환경을 추정하지 않는다.
     enabled = 'PUSH_INSTALLATIONS_ENABLED'
@@ -90,6 +93,8 @@ def push_settings_error(values: dict[str, str]) -> str | None:
         return None
     if present != set(names):
         return 'PUSH_PARTIAL_CONFIGURATION'
+
+    # 완전체가 확인된 뒤에만 숫자·프로젝트 ID를 읽어 누락 오류와 형식 오류를 구분한다.
     if re.fullmatch(r'[1-9]|10', values[maximum]) is None:
         return 'PUSH_INVALID_MAXIMUM'
     if re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', values[project]) is None:
@@ -97,6 +102,7 @@ def push_settings_error(values: dict[str, str]) -> str | None:
     return None
 
 
+# Docker env-file 원본 바이트의 형식과 운영 설정 계약을 검사한다. 발견한 오류는 키·줄 번호·고정 문구로 반환한다.
 def validate(raw: bytes) -> list[str]:
     errors: list[str] = []
 
@@ -109,6 +115,8 @@ def validate(raw: bytes) -> list[str]:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         return errors + ["FILE: UTF-8 decoding failed"]
+
+    # UTF-8 디코딩에 성공한 경우에만 행을 읽고 필수 계약에 쓰는 키와 원래 값을 분리한다.
     values: dict[str, str] = {}
     for number, line in enumerate(text.split('\n'), 1):
         if not line.strip() or line.lstrip().startswith("#"):
@@ -175,6 +183,7 @@ def validate(raw: bytes) -> list[str]:
     return errors
 
 
+# 지정한 env 파일의 유효성을 출력한다. 형식 오류는 코드 2로 종료하고 설정 원문은 출력하지 않는다.
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python3 scripts/validate-release-env.py ENV_FILE")
@@ -182,6 +191,8 @@ def main() -> None:
         errors = validate(Path(sys.argv[1]).read_bytes())
     except OSError:
         raise SystemExit("Environment file cannot be read") from None
+
+    # 검사는 파일을 읽고 난 뒤 실행하며 사용자에게는 실패 구분과 오류 문구만 전달한다.
     if errors:
         print("\n".join(errors), file=sys.stderr)
         raise SystemExit(2)

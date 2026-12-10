@@ -119,9 +119,11 @@ class WordbookService {
         }
     }
 
-    // 비교 해시가 같은 경우에도 원문을 대조해 상이한 표현을 덮어쓰지 않는다.
+    // 호출자·언어 범위의 표현 쌍을 읽는다. 해시가 같아도 정규화한 실제 문자열이 다르면 서버 오류로 종료한다.
     private Entry existingPair(long ownerId, Draft draft, String hash) {
         Entry entry = store.findByPair(ownerId, draft.languages(), hash).orElse(null);
+
+        // 해시 조회가 성공한 뒤 저장값을 요청의 원문과 목표문 모두에 다시 대조한다.
         if (entry != null
                 && (!WordbookInput.pairText(entry.sourceText()).equals(WordbookInput.pairText(draft.sourceText()))
                         || !WordbookInput.pairText(entry.targetText()).equals(

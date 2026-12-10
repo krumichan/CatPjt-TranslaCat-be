@@ -31,14 +31,20 @@ import java.util.Objects;
 
 import static jp.co.translacat.domain.accountbook.transaction.entity.QAccountBookTransaction.accountBookTransaction;
 
+/** 거래 목록과 통계 조회를 구성한다. 차트와 거래 상세에서 같은 분류 키를 사용한다. */
 @Repository
 @RequiredArgsConstructor
 public class AccountBookTransactionRepositoryImpl implements AccountBookTransactionRepositoryCustom {
     private final JPAQueryFactory queryFactory;
 
+    /**
+     * 요청한 거래 조건으로 내용과 전체 수를 조회한다.
+     * 연도·월이 모두 있으면 해당 월로 제한한다. 차트 상세는 차트와 같은 지출 그룹을 먼저 선택한 뒤 페이지를 자른다.
+     */
     @Override
     public Page<AccountBookTransactionResponseDto> findAllWithPage(
             Long accountBookId, AccountBookTransactionRequestDto condition) {
+        // 연도와 월을 함께 받은 경우에만 날짜의 경계를 만든다. 일부만 입력하면 월 필터를 적용하지 않는다.
         LocalDate startDate = null;
         LocalDate endDate = null;
 
@@ -48,16 +54,15 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
             endDate = yearMonth.atEndOfMonth();
         }
 
+        // 목록과 개수 쿼리가 같은 조건을 사용하도록 일반 검색 조건을 한곳에서 조립한다.
         BooleanBuilder where = new BooleanBuilder();
 
         where.and(QueryDslUtil.eqIfNotNull(accountBookTransaction.accountBook.id, accountBookId));
-
         where.and(QueryDslUtil.betweenIfNotNull(accountBookTransaction.transactionDate, startDate, endDate));
-
         where.and(QueryDslUtil.eqIfNotNull(accountBookTransaction.type, condition.getType()));
-
-        where.and(QueryDslUtil.anyContainsIgnoreCaseIfHasText(condition.getKeyword(), accountBookTransaction.title,
-                accountBookTransaction.category, accountBookTransaction.storeName, accountBookTransaction.memo));
+        where.and(QueryDslUtil.anyContainsIgnoreCaseIfHasText(
+                condition.getKeyword(), accountBookTransaction.title, accountBookTransaction.category,
+                accountBookTransaction.storeName, accountBookTransaction.memo));
 
         // 차트와 동일한 그룹 조건을 페이지 조회와 전체 건수 계산에 함께 적용한다.
         if (condition.getChartFilter() != null) {
@@ -65,6 +70,7 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
             where.and(chartGroupPredicate(condition.getChartFilter()));
         }
 
+        // 날짜가 같은 행도 생성 시각과 ID로 순서를 정한 뒤 페이지를 자른다. 같은 조건에서 행 순서가 흔들리지 않게 한다.
         List<AccountBookTransactionResponseDto> content =
                 queryFactory
                         .select(Projections.constructor(AccountBookTransactionResponseDto.class,
@@ -97,6 +103,7 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
                         .limit(condition.getPageSize())
                         .fetch();
 
+        // 화면 범위와 별도로 같은 조건의 전체 건수를 구해 페이지 전체 크기를 맞춘다.
         Long total = queryFactory.select(accountBookTransaction.count())
                              .from(accountBookTransaction)
                              .where(where)
@@ -105,10 +112,10 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
         return PagingUtil.toPage(content, total != null ? total : 0L, condition);
     }
 
+    /** 장부에 거래가 있는 연·월을 최신순으로 반환한다. 조회 시점의 현재 월인지 함께 표시한다. */
     @Override
     public List<AccountBookTransactionMonthResponseDto> findTransactionMonths(Long accountBookId) {
         NumberExpression<Integer> transactionYear = QueryDslUtil.yearOf(accountBookTransaction.transactionDate);
-
         NumberExpression<Integer> transactionMonth = QueryDslUtil.monthOf(accountBookTransaction.transactionDate);
 
         List<Tuple> result = queryFactory.select(transactionYear, transactionMonth)
@@ -118,6 +125,7 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
                                      .orderBy(transactionYear.desc(), transactionMonth.desc())
                                      .fetch();
 
+        // 실제 거래가 있는 연·월만 고른 후 조회 시점의 현재 월 표시를 한 번 계산해 모든 행에 같은 기준을 적용한다.
         YearMonth currentYearMonth = YearMonth.now();
 
         return result.stream()
@@ -139,6 +147,7 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
                 .toList();
     }
 
+    /** 장부와 연·월이 일치하는 거래의 지출 합계를 반환한다. 일치 거래가 없으면 0이다. */
     @Override
     public BigDecimal sumExpenseAmountByMonth(Long accountBookId, Integer year, Integer month) {
         BigDecimal result = queryFactory.select(accountBookTransaction.amount.sum())
@@ -152,6 +161,7 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
         return result == null ? BigDecimal.ZERO : result;
     }
 
+    /** 장부와 유형에 맞는 비어 있지 않은 거래처를 이름순으로 최대 20개 반환한다. 검색어가 있으면 대소문자를 구분하지 않는다. */
     @Override
     public List<AccountBookStoreSuggestionResponseDto> findStoreSuggestions(
             Long accountBookId, AccountBookTransactionType type, String keyword) {
@@ -168,6 +178,7 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
                 .fetch();
     }
 
+    /** 시작일 이상 종료일 미만의 거래를 월 번호와 유형으로 묶어 합계를 반환한다. 같은 월 번호는 연도와 별도로 나누지 않는다. */
     @Override
     public List<AccountBookMonthlyTransactionAggregateDto> aggregateMonthlyAmounts(
             Long accountBookId, LocalDate startDate, LocalDate endDate) {
@@ -187,6 +198,7 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
                 .fetch();
     }
 
+    /** 선택 기간의 지출을 카테고리로 묶어 합계와 거래 수를 반환한다. 시작일은 포함하고 종료일은 제외한다. */
     @Override
     public List<AccountBookRankingChartAggregateDto> aggregateExpenseAmountsByCategory(
             Long accountBookId, LocalDate startDate, LocalDate endDate) {
@@ -205,12 +217,14 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
                 .fetch();
     }
 
+    /** 거래처가 있는 지출을 정규 거래처 키로 묶어 합계와 건수를 반환한다. 차트 상세도 동일한 그룹 키를 사용한다. */
     @Override
     public List<AccountBookRankingChartAggregateDto> aggregateExpenseAmountsByStore(
             Long accountBookId, LocalDate startDate, LocalDate endDate) {
         NumberExpression<BigDecimal> amountSum = accountBookTransaction.amount.sum();
         StringExpression merchantGroup = merchantGroup();
 
+        // 같은 그룹의 표시 이름은 한 값을 고르되, 상세 조회에서 쓰는 식별 키는 별도로 반환한다.
         return queryFactory
                 .select(Projections.constructor(AccountBookRankingChartAggregateDto.class,
                         accountBookTransaction.storeName.min(), amountSum.coalesce(BigDecimal.ZERO),
@@ -226,8 +240,11 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
                 .fetch();
     }
 
+    // 선택 그룹 또는 제외 그룹의 SQL 조건을 생성한다. SQL null은 키 목록 밖으로 나누어 실제 차트 결과와 맞춘다.
     private BooleanExpression chartGroupPredicate(AccountBookChartTransactionFilterDto filter) {
-        if (filter.type() == null || filter.keys() == null || filter.keys().isEmpty()) {
+        if (filter.type() == null
+                || filter.keys() == null
+                || filter.keys().isEmpty()) {
             throw new IllegalArgumentException("차트 거래 필터에는 유형과 그룹 키가 필요합니다.");
         }
 
@@ -258,6 +275,7 @@ public class AccountBookTransactionRepositoryImpl implements AccountBookTransact
         return selected;
     }
 
+    // 정규 거래처 키가 없는 구형 거래를 위해 같은 소문자 거래처 이름을 그룹 비교에 사용한다.
     private StringExpression merchantGroup() {
         return accountBookTransaction.merchantKey.coalesce(accountBookTransaction.storeName.lower());
     }

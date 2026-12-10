@@ -34,20 +34,23 @@ public class SyosetuNovelStrategy implements NovelStrategy {
         return String.format(pattern, urlArgs);
     }
 
+    /**
+     * 소설가가 되자 작품 목차에서 원래의 회차 목록과 페이지 이동 정보, 작품 상세를 수집한다.
+     */
     @SneakyThrows
     @Override
     public NovelDetailContext scrape(String url) {
-        // 1. 페이지 로드.
+        // 요청한 목차 한 페이지를 받아 이후 입력에서 같은 HTML을 사용한다.
         String response = this.legacyApiClientFacade.get(url, String.class);
         Document document = Jsoup.parse(response);
 
-        // 2. 페이징 정보 추출.
+        // 현재 목차의 이동 정보를 파싱한 뒤 다른 페이지에 속한 값이 섞이지 않도록 같은 문서에서 회차를 읽는다.
         PageNumberContext pageNumberContext = this.syosetuParser.parseEpisodeListPageNumbers(document);
 
-        // 3. 헤더를 통한 소설 정보 획득
+        // 목차 헤더에 연결된 작품 상세에서 제목·작가·소개를 가져온다.
         NovelContext novelContext = this.fetchNovelContextFromHeader(document);
 
-        // 4. 에피소드 리스트 추출
+        // 요청한 목차 페이지에 실제로 표시된 회차만 추출해 작품과 연결한다.
         List<RawEpisodeContext> rawEpisodeContexts = this.syosetuParser.extractEpisodes(document);
 
         return NovelDetailContext.builder()
@@ -57,6 +60,7 @@ public class SyosetuNovelStrategy implements NovelStrategy {
                 .build();
     }
 
+    // 목차 헤더가 가리키는 작품 상세를 조회한다. 링크가 없으면 null을 반환한다.
     private NovelContext fetchNovelContextFromHeader(Document document) {
         // 소설 작품 정보 URL 취득.
         String detailUrl = this.syosetuParser.extractNovelDetailUrlFromHeader(document);
@@ -66,7 +70,7 @@ public class SyosetuNovelStrategy implements NovelStrategy {
             return null;
         }
 
-        // 소설 작품 정보 페이지 스크랩.
+        // 링크가 있을 때만 별도의 작품 페이지를 요청하고 해당 문서에서 상세를 읽는다.
         String NovelDetailResponse = this.legacyApiClientFacade.get(detailUrl, String.class);
         Document detailDocument = Jsoup.parse(NovelDetailResponse);
 

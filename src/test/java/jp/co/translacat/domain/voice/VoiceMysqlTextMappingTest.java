@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class VoiceMysqlTextMappingTest {
+    // 음성 엔티티를 실제 MySQL 방언으로 매핑해 긴 원문·번역·읽기와 정책이 longtext 타입인지 검증한다.
     @Test
     void mysqlSchemaUsesLongTextForTranscriptsTokensAndPolicy() {
         // 준비: 실제 MySQL dialect로 생성될 DDL 타입을 DB 연결 없이 확인한다.
@@ -35,6 +36,8 @@ class VoiceMysqlTextMappingTest {
                                      .getFirst();
                 assertThat(column.getSqlType(metadata)).as(property).isEqualToIgnoringCase("longtext");
             }
+
+            // 발화 세그먼트의 텍스트를 확인한 뒤 세션의 정책 스냅샷에도 같은 보관 여유가 있는지 검사한다.
             var policy = metadata.getEntityBinding(VoiceSession.class.getName())
                                  .getProperty("policySnapshot")
                                  .getValue()
@@ -42,6 +45,7 @@ class VoiceMysqlTextMappingTest {
                                  .getFirst();
             assertThat(policy.getSqlType(metadata)).isEqualToIgnoringCase("longtext");
         } finally {
+            // 메타데이터 구성이나 타입 검증이 실패해도 독립 레지스트리를 해제한다.
             StandardServiceRegistryBuilder.destroy(registry);
         }
     }

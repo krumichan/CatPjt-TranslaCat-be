@@ -14,12 +14,14 @@ public class KuromojiFuriganaProcessor extends AbstractFuriganaProcessor {
         this.tokenizer = new Tokenizer();
     }
 
+    /** Kuromoji가 반환한 표면형 순서대로 한자 단어의 독음을 루비로 만든다. 분석 입력이 공백이면 그대로 반환한다. */
     @Override
     protected String analyzeWithEngine(String segment) {
         if (segment == null || segment.isBlank()) {
             return segment;
         }
 
+        // 엔진 토큰 순서를 사용해 분석하지 않은 독음 표면형도 원문 위치에 출력한다.
         List<Token> tokens = tokenizer.tokenize(segment);
         StringBuilder result = new StringBuilder();
 

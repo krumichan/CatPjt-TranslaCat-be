@@ -31,6 +31,7 @@ public class SupportMessage extends Base {
 
     @Column private LocalDateTime readAt;
 
+    /** 발신자와 단일 수신자 및 내용으로 아직 읽지 않은 개인 메시지 엔티티를 만든다. */
     public static SupportMessage create(User sender, User recipient, String title, String content) {
         SupportMessage message = new SupportMessage();
         message.sender = sender;

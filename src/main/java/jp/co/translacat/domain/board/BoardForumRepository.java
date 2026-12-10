@@ -24,7 +24,7 @@ class BoardForumRepository {
 
     private final JdbcTemplate jdbc;
 
-    // 내 계정에 열려 있는 기본 게시판과 주제별 게시판을 표시 순서대로 반환한다.
+    // 현재 권한에서 보이는 기본 게시판을 먼저 반환하고 별도 게시판은 이름·ID 순으로 덧붙인다.
     List<Forum> list(boolean admin) {
         List<Forum> visible = new ArrayList<>();
         for (Board type : DEFAULT_TYPES) {
@@ -33,6 +33,7 @@ class BoardForumRepository {
             }
         }
 
+        // 기본 항목을 채운 뒤 DB의 관리 영역을 동일 권한으로 필터링한다.
         visible.addAll(jdbc.query("""
                 SELECT id, board, name FROM board_forum
                 WHERE board <> 'ADMIN' OR ?
@@ -41,13 +42,15 @@ class BoardForumRepository {
         return visible;
     }
 
-    // 기본 게시판 유형 또는 독립 게시판 ID를 실제 열람 정책으로 해석한다.
+    // 기본 게시판 ID를 우선 해석한 뒤 자체 게시판 ID를 DB에서 조회한다. 해당 항목이 없으면 조회 오류다.
     Forum find(String id) {
         for (Board type : DEFAULT_TYPES) {
             if (type.name().equals(id)) {
                 return defaultForum(type);
             }
         }
+
+        // 기본 게시판이 아니면 DB 조회 전에 생성 ID 길이를 검사한다.
         if (id.length() != 36) {
             throw BoardException.missing();
         }
@@ -58,7 +61,7 @@ class BoardForumRepository {
                 .orElseThrow(BoardException::missing);
     }
 
-    // 이름이 같아 화면에서 구별하기 어려운 같은 유형의 게시판 생성을 막는다.
+    // 새 게시판 ID를 만들어 저장한다. 같은 유형의 중복 이름은 게시판 충돌 코드로 변환한다.
     Forum create(Board type, String name) {
         String id = UUID.randomUUID().toString();
         try {

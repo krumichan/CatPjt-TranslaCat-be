@@ -40,7 +40,7 @@ class BoardPostRepository {
                 """, Long.class, id);
     }
 
-    // 내 선택과 합계만 반환해 익명 게시판에서도 투표자 식별자를 공개하지 않는다.
+    // 게시글의 찬성·반대 합계와 요청 계정의 선택만 반환한다. 선택 행이 없으면 NONE으로 표시한다.
     Reactions reactions(UUID post, long voter) {
         return jdbc.queryForObject("""
                 SELECT COUNT(CASE WHEN reaction = 'LIKE' THEN 1 END) AS likes,
@@ -54,20 +54,21 @@ class BoardPostRepository {
                 }, voter, post.toString());
     }
 
-    // 계정별 투표를 지정된 값으로 맞춰 중복 전송으로 선택이 뒤집히지 않게 한다.
+    // 게시글과 계정의 선택을 지정 값으로 맞춘다. NONE은 삭제하고 같은 값의 반복 전송은 토글하지 않는다.
     void setVote(UUID post, long voter, Reaction reaction) {
         if (reaction == Reaction.NONE) {
             jdbc.update("DELETE FROM board_post_vote WHERE post_id = ? AND voter_id = ?", post.toString(), voter);
             return;
         }
 
+        // 한 계정의 기존 선택을 변경하거나 처음 받은 선택을 한 SQL로 기록한다.
         jdbc.update("""
                 INSERT INTO board_post_vote (post_id, voter_id, reaction) VALUES (?, ?, ?)
                 ON DUPLICATE KEY UPDATE reaction = ?
                 """, post.toString(), voter, reaction.name(), reaction.name());
     }
 
-    // 게시글 삭제와 같은 트랜잭션에서 게시글 전용 정보를 제거한다.
+    // 게시글 삭제 트랜잭션 안에서 해당 글의 개인 열람·투표 및 집계 메타데이터를 정리한다.
     void delete(UUID post) {
         jdbc.update("DELETE FROM board_post_view WHERE post_id = ?", post.toString());
         jdbc.update("DELETE FROM board_post_vote WHERE post_id = ?", post.toString());

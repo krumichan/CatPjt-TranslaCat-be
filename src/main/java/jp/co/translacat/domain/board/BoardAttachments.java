@@ -88,7 +88,7 @@ class BoardAttachments {
         return new UploadStatus(id, upload.partBytes(), completed, false);
     }
 
-    // 같은 게시판 업로드의 유효한 조각 번호에 서명한다.
+    // 작성자가 지정 게시판에 시작한 미완료 업로드의 유효한 조각 번호에 한해 서명 URL을 반환한다.
     @Transactional
     SignedUrl part(Forum forum, long owner, UUID id, int number) {
         StoredUpload upload = owned(forum, owner, id);
@@ -96,6 +96,7 @@ class BoardAttachments {
             throw BoardException.invalid();
         }
 
+        // 요청 범위를 확인한 뒤 해당 조각의 바이트 길이를 계산해 서명에 포함한다.
         return new SignedUrl(storage.signPart(id, upload.uploadId(), number, partLength(upload, number)));
     }
 
@@ -169,6 +170,7 @@ class BoardAttachments {
                 entry.toString());
     }
 
+    // 호출자가 열람을 확인한 글의 ATTACHED 파일에만 서명 URL을 만든다. 연결이 없으면 조회 오류다.
     SignedUrl download(UUID entry, UUID id) {
         boolean linked = Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (SELECT 1 FROM board_attachment
@@ -178,6 +180,7 @@ class BoardAttachments {
             throw BoardException.missing();
         }
 
+        // 글과 객체의 연결을 확인한 뒤에만 원격 다운로드를 서명한다.
         return new SignedUrl(storage.download(id));
     }
 
@@ -188,6 +191,7 @@ class BoardAttachments {
                 """, entry.toString());
     }
 
+    // 만료된 업로드 후보를 최대 열 개 확인한 뒤 각 행의 최신 상태와 외부 객체를 독립적으로 정리한다.
     @Scheduled(fixedDelayString = "${translacat.board.storage.cleanup-interval-ms:60000}", initialDelayString = "60000")
     void cleanExpired() {
         // 후보를 찾는 동안 다른 첨부의 업로드나 글 등록을 잠그지 않는다.
@@ -196,12 +200,15 @@ class BoardAttachments {
                 WHERE state IN ('OPEN', 'READY', 'DELETE') AND expires_at <= UTC_TIMESTAMP(6)
                 ORDER BY expires_at LIMIT 10
                 """, String.class);
+
+        // 후보를 잠금 밖에서 읽은 후 제거 작업별로 트랜잭션을 열어 서로 다른 첨부의 영향을 줄인다.
         var transaction = new TransactionTemplate(transactions);
         for (String id : expired) {
             transaction.executeWithoutResult(status -> cleanOne(id));
         }
     }
 
+    // 만료 상태를 잠금 아래 재확인하고 원격 작업과 DB 상태를 정리한다. 저장소 정리에 실패하면 한 시간 뒤 다시 시도한다.
     private void cleanOne(String id) {
         // 업로드 완료·글 등록과 같은 행에서 상태를 다시 확인한다.
         var expired = jdbc.query("""
@@ -213,6 +220,7 @@ class BoardAttachments {
             return;
         }
 
+        // 아직 후보인 행에 대해서만 외부 삭제를 실행하고 성공한 뒤 DB 행을 지운다.
         StoredUpload upload = expired.getFirst();
         try {
             storage.delete(upload.id(), upload.uploadId());
@@ -227,6 +235,7 @@ class BoardAttachments {
         }
     }
 
+    // 게시판 유형별 최대 크기를 검증하고 전체 첨부를 최대 10,000개로 나눌 MiB 단위의 파트 크기를 계산한다.
     static long partBytes(Board board, long bytes) {
         long limit = board == Board.ADMIN ? R2_MAX : MEMBER_MAX;
         if (bytes < 1 || bytes > limit) {
@@ -238,7 +247,7 @@ class BoardAttachments {
         return Math.max(32L * MIB, ((minBytes + MIB - 1) / MIB) * MIB);
     }
 
-    // 임시 업로드는 최초에 선택한 게시판과 작성자만 다시 열 수 있다.
+    // 지정 게시판·작성자에 연결된 만료 전 OPEN/READY 임시 업로드를 잠근다. 조건에 맞지 않으면 조회 오류다.
     private StoredUpload owned(Forum forum, long owner, UUID id) {
         return jdbc.query("""
                 SELECT a.*, expires_at <= UTC_TIMESTAMP(6) AS expired FROM board_attachment a
@@ -251,12 +260,14 @@ class BoardAttachments {
                 .orElseThrow(BoardException::missing);
     }
 
+    // 기존 원격 객체가 업로드 요청의 바이트 길이와 같으면 true다. 없으면 false로 이어서 완료를 시도하고 길이 불일치는 거절한다.
     private boolean verifiedObject(StoredUpload upload) {
         Long bytes = storage.bytes(upload.id());
         if (bytes == null) {
             return false;
         }
 
+        // 객체가 없는 경우와 존재하지만 업로드 계약이 다른 경우를 구분한다.
         if (bytes != upload.bytes()) {
             throw BoardException.invalid();
         }

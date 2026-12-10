@@ -19,6 +19,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class BoardStorageTest {
+    // 로컬 S3 서명에서 서버 경로, 업로드 ID, 조각 번호와 정확한 Content-Length가 포함되는지 검증한다.
     @Test
     void signedPartUrlBindsTheExactContentLength() {
         // 준비: URL 서명만 실행하므로 R2 자격증명이나 네트워크가 필요 없다.
@@ -31,7 +32,7 @@ class BoardStorageTest {
                         .build()) {
             BoardStorage storage = storage(signer, "private-board");
 
-            // 실행
+            // 합성 서명기에서 실제 제품 메서드를 호출해 브라우저가 전송할 조각 길이 헤더를 확인한다.
             String url = storage.signPart(UUID.randomUUID(), "upload-1", 2, 30_000_000);
 
             // 검증
@@ -50,6 +51,7 @@ class BoardStorageTest {
                 .hasMessage("BOARD_STORAGE_UNAVAILABLE");
     }
 
+    // 가짜 클라이언트 공급자와 지정 서명기를 연결해 공개 프로필 버킷과 분리 여부를 확인할 BoardStorage 인스턴스를 만든다.
     private static BoardStorage storage(S3Presigner signer, String bucket) {
         @SuppressWarnings("unchecked") ObjectProvider<S3Presigner> presigners = mock(ObjectProvider.class);
         when(presigners.getIfAvailable()).thenReturn(signer);

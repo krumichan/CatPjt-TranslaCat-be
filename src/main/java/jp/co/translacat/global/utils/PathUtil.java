@@ -11,10 +11,12 @@ import java.util.Objects;
 @Slf4j
 @UtilityClass
 public class PathUtil {
+    /** 입력 URL의 경로를 반환한다. 비어 있거나 해석할 수 없는 주소는 빈 문자열을 반환한다. */
     public static String extractPath(String url) {
         if (Objects.isNull(url) || url.isBlank())
             return "";
 
+        // 스킴이 없는 주소는 호스트를 포함한 URI로 파싱할 수 있도록 HTTPS를 보충한다.
         String urlToParse = url.contains("://") ? url : "https://" + url;
 
         try {

@@ -13,6 +13,12 @@ import java.util.Optional;
 public class UserBlockRepositoryImpl implements UserBlockRepositoryCustom {
     private final JPAQueryFactory queryFactory;
 
+    /**
+     * 차단 방향을 유지한 전체 이력를 조회한다.
+     * @param blockerUserId 차단한 사용자 ID
+     * @param blockedUserId 차단된 사용자 ID
+     * @return 같은 방향의 차단 행 또는 빈 값
+     */
     @Override
     public Optional<UserBlock> findByBlockerAndBlocked(Long blockerUserId, Long blockedUserId) {
         QUserBlock userBlock = QUserBlock.userBlock;
@@ -24,6 +30,12 @@ public class UserBlockRepositoryImpl implements UserBlockRepositoryCustom {
         return Optional.ofNullable(result);
     }
 
+    /**
+     * 활성 차단의 정확한 방향를 조회한다.
+     * @param blockerUserId 차단한 사용자 ID
+     * @param blockedUserId 차단된 사용자 ID
+     * @return 삭제되지 않은 차단 행 또는 빈 값
+     */
     @Override
     public Optional<UserBlock> findActiveByBlockerAndBlocked(Long blockerUserId, Long blockedUserId) {
         QUserBlock userBlock = QUserBlock.userBlock;
@@ -36,6 +48,12 @@ public class UserBlockRepositoryImpl implements UserBlockRepositoryCustom {
         return Optional.ofNullable(result);
     }
 
+    /**
+     * 지정한 방향에서의 활성 차단 여부를 조회한다.
+     * @param blockerUserId 차단한 사용자 ID
+     * @param blockedUserId 차단된 사용자 ID
+     * @return 조건에 맞는 활성 행이 있으면 true
+     */
     @Override
     public boolean existsActiveByBlockerAndBlocked(Long blockerUserId, Long blockedUserId) {
         QUserBlock userBlock = QUserBlock.userBlock;
@@ -49,6 +67,12 @@ public class UserBlockRepositoryImpl implements UserBlockRepositoryCustom {
         return result != null;
     }
 
+    /**
+     * 두 사용자 사이 양방향 활성 차단를 조회한다.
+     * @param userId1 첫 사용자 ID
+     * @param userId2 두 번째 사용자 ID
+     * @return 어느 방향이든 활성 행이 있으면 true
+     */
     @Override
     public boolean existsActiveBlockBetweenUsers(Long userId1, Long userId2) {
         QUserBlock userBlock = QUserBlock.userBlock;

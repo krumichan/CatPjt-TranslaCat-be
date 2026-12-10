@@ -41,12 +41,13 @@ class SecurityConfigNovelAccessTest {
 
     @Autowired private JWTService jwt;
 
+    // 계정 API가 갱신 토큰과 HTTP Basic 요청을 각각 401로 거부하며 Basic 인증 challenge를 내지 않는지 검증한다.
     @Test
     void refreshAndBasicCannotAuthenticateAccountApis() throws Exception {
         // 준비: 갱신 토큰과 Basic 인증은 비밀번호 확인 API 제한을 우회해서는 안 된다.
         String refresh = jwt.generateRefreshToken(1L, "fixture@example.com");
 
-        // 실행 / 검증
+        // 실제 보안 체인에 지원하지 않는 두 인증 입력을 따로 보내 거부 응답을 비교한다.
         mockMvc.perform(get("/api/v1/auth/account").header("Authorization", "Bearer " + refresh))
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(
@@ -92,6 +93,7 @@ class SecurityConfigNovelAccessTest {
                 .andExpect(status().isNotFound());
     }
 
+    // 번역·음성·용어집 명령은 관리자 전용이며 익명·일반 계정의 POST 요청은 모두 404인지를 검증한다.
     @ParameterizedTest
     @ValueSource(strings = {"translations", "audio", "glossary"})
     void paidReaderCommandsKeepAdminOnlyPolicy(String operation) throws Exception {

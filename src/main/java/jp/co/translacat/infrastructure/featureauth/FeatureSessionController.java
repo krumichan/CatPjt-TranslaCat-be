@@ -34,11 +34,12 @@ public class FeatureSessionController {
     public ResponseEntity<?> resolve(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(value = "X-API-KEY", required = false) String callerKey) {
+        // 사용자가 인증된 뒤에만 서비스별 분기로 들어간다. 모든 응답은 요청의 권한 판정에만 쓰도록 캐시를 막는다.
         if (principal == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();
         }
 
-        // 문서는 소유자 ID만 읽고 가계부는 기존 관리자·일반 사용자를 구분한다.
+        // 등록된 서비스 키에 맞춰 반환 필드를 결정한다. 문서는 소유자 ID만 받고, 가계부 권한은 인증 주체로부터 계산한다.
         if (keys.isDocument(callerKey)) {
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new SessionIdentity(principal.getId()));
         }

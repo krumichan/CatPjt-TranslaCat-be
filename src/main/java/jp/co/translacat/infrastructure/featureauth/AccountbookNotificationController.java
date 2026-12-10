@@ -37,15 +37,21 @@ public class AccountbookNotificationController {
             @RequestHeader(name = "X-API-KEY", required = false) String key,
             @RequestHeader(name = "Idempotency-Key", required = false) String requestKey,
             @RequestBody Event event) {
+        // 가계부 전용 호출을 확인한 뒤에만 이벤트와 멱등 키를 평가한다.
         if (!keys.isAccountbook(key)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
         }
-        if (event == null || event.jobId() <= 0 || event.userId() <= 0 || event.bookId() <= 0
-                || event.start() == null || event.endExclusive() == null || !event.start().isBefore(event.endExclusive())
+
+        // 호출자가 전달한 키가 작업 ID에서 유도한 값과 일치해야, 한 작업의 알림을 같은 요청으로 재시도할 수 있다.
+        if (event == null
+                || event.jobId() <= 0 || event.userId() <= 0 || event.bookId() <= 0
+                || event.start() == null || event.endExclusive() == null
+                || !event.start().isBefore(event.endExclusive())
                 || !("accountbook-analysis-" + event.jobId()).equals(requestKey)) {
             return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).build();
         }
 
+        // 저장 처리가 반환된 뒤 완료 또는 충돌 응답을 보낸다. 재시도는 같은 전달 경계에서 처리한다.
         return ResponseEntity.status(delivery.receive(event) ? HttpStatus.NO_CONTENT : HttpStatus.CONFLICT)
                 .cacheControl(CacheControl.noStore()).build();
     }

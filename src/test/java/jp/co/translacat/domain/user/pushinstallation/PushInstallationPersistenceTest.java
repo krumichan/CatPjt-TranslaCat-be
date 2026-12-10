@@ -60,6 +60,7 @@ class PushInstallationPersistenceTest {
             context.close();
     }
 
+    // 격리 JPA 저장소를 비우고 정상 registry와 서로 다른 두 활성 세션을 한도 검증 기준으로 준비한다.
     @BeforeEach
     void prepare() {
         // 준비: 설치된 H2/JPA만 사용하는 격리 메모리 DB이며 운영 설정을 로드하지 않는다.
@@ -79,6 +80,7 @@ class PushInstallationPersistenceTest {
         session(B, NOW.plusSeconds(3600));
     }
 
+    // 같은 세대·내용의 재전송 결과가 같고 다른 증명이나 내용은 충돌하며 저장·표시에는 증명 원문이 남지 않는지 검증한다.
     @Test
     void exact_replay_proof_and_generation_are_persistent_and_secret_safe() {
         // 실행
@@ -97,12 +99,15 @@ class PushInstallationPersistenceTest {
         assertThat(service.targets(List.of(11L), "development", PROJECT).toString()).doesNotContain(TOKEN, PROOF);
     }
 
+    // 같은 계정과 sid에서 바인딩이 유지되고 토큰 변경, 새 sid와 새 계정이 각 버전·바인딩에 반영되는지 검증한다.
     @Test
     void binding_is_stable_for_same_actor_sid_but_rotates_for_new_sid_and_account() {
         // 준비 / 실행
         var initial = service.put(A, ID, put(1, TOKEN));
         var renewed = service.put(A, ID, put(2, TOKEN));
         var rotated = service.put(A, ID, put(3, "ExpoPushToken[Rotated]"));
+
+        // 토큰만 바뀐 상태를 먼저 만든 뒤 같은 계정의 새 세션과 다른 계정으로 바꿔 조건을 분리한다.
         var secondSession = new Actor(11, UUID.randomUUID().toString());
         session(secondSession, NOW.plusSeconds(3600));
         var sameAccountNewSid = service.put(secondSession, ID, put(4, TOKEN));
@@ -117,6 +122,7 @@ class PushInstallationPersistenceTest {
         assertThat(switched.accountBindingId()).isNotEqualTo(sameAccountNewSid.accountBindingId());
     }
 
+    // 설치가 다른 계정으로 바뀐 뒤 과거 소유자의 지연 등록·해제와 불일치 sid가 현재 바인딩을 바꾸지 못하는지 검증한다.
     @Test
     void old_account_late_put_delete_and_wrong_session_cannot_replace_new_binding() {
         // 준비
@@ -134,6 +140,7 @@ class PushInstallationPersistenceTest {
                 .isEqualTo(current.accountBindingId());
     }
 
+    // 먼저 도착한 삭제의 세대 표식이 기존 등록과 같은 세대의 이종 변경을 막고 새 세대만 허용하는지 검증한다.
     @Test
     void delete_retains_tombstone_and_blocks_late_create_and_equal_generation_put() {
         // 실행: 아직 도착하지 않은 등록보다 높은 DELETE를 먼저 저장한다.
@@ -148,6 +155,7 @@ class PushInstallationPersistenceTest {
         assertThat(service.targets(List.of(11L), "development", PROJECT).targets()).hasSize(1);
     }
 
+    // 오래된 발송 실패가 새 토큰을 비활성화하지 않고 동일 PUT 재전송은 이미 해제된 설치를 재활성화하지 않는지 검증한다.
     @Test
     void late_invalid_receipts_and_equal_put_replay_never_reactivate_or_disable_replacements() {
         // 준비
@@ -160,12 +168,15 @@ class PushInstallationPersistenceTest {
         service.invalidate(invalidation(current));
         assertThat(service.put(A, ID, put(2, "ExpoPushToken[Replacement]"))).isEqualTo(current);
         assertThat(service.targets(List.of(11L), "development", PROJECT).targets()).isEmpty();
+
+        // 비활성 상태에서 새 세대를 승인해 실제로 다시 등록하고 예전 무효화 영수증이 이를 건드리지 않는지 확인한다.
         var fresh = service.put(A, ID, put(3, "ExpoPushToken[Replacement]"));
         service.invalidate(invalidation(current));
         assertThat(fresh.tokenVersion()).isGreaterThan(current.tokenVersion());
         assertThat(service.targets(List.of(11L), "development", PROJECT).targets()).hasSize(1);
     }
 
+    // 같은 푸시 토큰은 한 설치로 이전되며 대소문자가 다른 토큰은 별도 설치에 독립적으로 쓰이는지 검증한다.
     @Test
     void exact_token_moves_atomically_and_case_sensitive_tokens_remain_distinct() {
         // 준비
@@ -184,6 +195,7 @@ class PushInstallationPersistenceTest {
         assertThat(service.targets(List.of(11L, 12L), "development", PROJECT).targets()).hasSize(2);
     }
 
+    // 현재 조회가 폐기·삭제·만료된 세션을 제외하고 폐기 후 쓰기도 거부하는지 검증한다.
     @Test
     void fresh_targets_exclude_revoked_expired_missing_and_mismatched_sessions() {
         // 준비
@@ -203,6 +215,7 @@ class PushInstallationPersistenceTest {
         assertThat(service.targets(List.of(11L), "development", PROJECT).targets()).isEmpty();
     }
 
+    // 활성 세션의 설치만 기기 한도에 세며 잠금 행이 없으면 해제도 실행하지 않는지 검증한다.
     @Test
     void device_limit_is_live_session_based_and_missing_mutex_fails_closed() {
         // 준비
@@ -225,6 +238,7 @@ class PushInstallationPersistenceTest {
                         error -> assertThat(error.code()).isEqualTo("PUSH_REGISTRY_UNAVAILABLE"));
     }
 
+    // 같은 계정의 두 살아 있는 세션이 마지막 등록 자리를 동시에 요청해도 한 건만 저장되는지 검증한다.
     @Test
     void concurrent_registrations_cannot_exceed_limit_across_two_sids() throws Exception {
         // 준비
@@ -246,12 +260,14 @@ class PushInstallationPersistenceTest {
         }
     }
 
+    // 로그아웃이 쥔 세션 잠금을 기다리던 등록이 폐기 이후 해제된 잠금에서 현재 상태를 다시 확인하는지 검증한다.
     @Test
     void registration_waiting_for_logout_cannot_resurrect_revoked_sid_and_has_no_lock_cycle() throws Exception {
         // 준비: logout 경로처럼 sid만 먼저 잠근다. registry는 이 sid를 기다릴 수 있지만 logout은 registry를 기다리지 않는다.
         var started = new CountDownLatch(1);
         var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
         try (var executor = Executors.newSingleThreadExecutor()) {
+            // 로그아웃 역할의 트랜잭션이 세션 잠금을 잡은 다음 설치 등록 워커를 실행한다.
             var pending = transactions.execute(status -> {
                 var locked = sessions.lockByIdAndUserId(A.sid(), A.userId()).orElseThrow();
                 var request = executor.submit(() -> {
@@ -269,6 +285,8 @@ class PushInstallationPersistenceTest {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException("Synthetic interrupted");
                 }
+
+                // 등록이 시작된 시점에 폐기 상태를 같은 트랜잭션으로 커밋해 등록이 읽는 상태를 확인한다.
                 locked.revoke(NOW);
                 return request;
             });
@@ -279,6 +297,7 @@ class PushInstallationPersistenceTest {
         }
     }
 
+    // 푸시 설정이 꺼졌거나 현재 프로젝트를 허용하지 않으면 설치 행이 생성되지 않는지 검증한다.
     @Test
     void closed_configuration_and_unapproved_project_fail_without_creating_installation() {
         // 준비 / 실행 / 검증
@@ -329,6 +348,7 @@ class PushInstallationPersistenceTest {
             return new DriverManagerDataSource(
                     "jdbc:h2:mem:push_registry;MODE=MySQL;LOCK_TIMEOUT=10000;DB_CLOSE_DELAY=-1", "sa", "");
         }
+        // 격리 DB에 설치, 전역 mutex와 현재 세션 엔티티만 등록한다.
         @Bean
         LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource source) {
             var factory = new LocalContainerEntityManagerFactoryBean();

@@ -111,6 +111,7 @@ end(99, "unsupported probe call: " + repr(args))
 
 def bash_executable() -> str:
     """Use the existing Git Bash on Windows, without installing a runtime."""
+    # Windows에서 Git Bash를 먼저 찾아 이후 Cygwin 경로 변환과 같은 런타임을 사용한다.
     if os.name == "nt":
         for candidate in (os.environ.get("GIT_BASH"), r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
             if candidate and Path(candidate).is_file():
@@ -126,6 +127,7 @@ def path_for_bash(bash: str, value: Path | str) -> str:
 
 
 def synthetic_environment() -> bytes:
+    # 실제 검증기의 필수 키와 계약을 읽어 합성 환경 데이터를 만들고, 승인·거부 규칙을 실행한다.
     spec = importlib.util.spec_from_file_location("release_env", VALIDATOR)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -221,6 +223,7 @@ def synthetic_environment() -> bytes:
 
 
 def main() -> None:
+    # 업무 배포 명령을 합성 wrapper로 교체해 실패·복구 순서를 검증한다. 결과에는 실제 운영 자원을 사용하지 않는다.
     bash = bash_executable()
     script_for_bash = path_for_bash(bash, SCRIPT)
     python_for_bash = path_for_bash(bash, sys.executable)
@@ -277,6 +280,8 @@ def main() -> None:
                 bash, "-lc", 'export PATH="$1:$PATH" HOME="$PROBE_HOME" TMPDIR="$PROBE_HOME"; exec bash "$2" "$3"',
                 "bash", path_for_bash(bash, bins), script_for_bash, SHA,
             ], cwd=root, env=environment, capture_output=True, text=True, timeout=30)
+
+            # 자식 명령이 종료된 뒤 격리 상태와 호출 이력을 읽어 이전 서비스의 복구 조건을 대조한다.
             after = json.loads((root / "state.json").read_text())
             calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
 

@@ -17,11 +17,11 @@ import java.io.IOException;
 @Slf4j
 @Component
 public class ApiLoggingFilter extends OncePerRequestFilter {
+    /** 민감 경로는 본문 없는 로그를 남기고, 일반 응답은 래퍼에서 기록한 뒤 요청자에게 원래 바이트를 복사한다. */
     @Override
     protected void doFilterInternal(@NotNull HttpServletRequest request, @NotNull HttpServletResponse response,
             @NotNull FilterChain chain) throws IOException, ServletException {
-        // Auth contains passwords and bearer/refresh tokens. Voice contains transcripts,
-        // translations and short-lived tickets. Log metadata only for both surfaces.
+        // 본문을 읽기 전에 URI와 서블릿 경로를 확인한다. 인증·음성 등 민감 경로는 래퍼를 우회한다.
         String redactionLabel = sensitiveBodyLabel(request.getRequestURI());
         if (redactionLabel == null) {
             redactionLabel = sensitiveBodyLabel(request.getServletPath());
@@ -58,15 +58,14 @@ public class ApiLoggingFilter extends OncePerRequestFilter {
             return;
         }
 
-        // Multipart의 경우, request를 읽어들이면 Controller 단에서 정보가 얻어지지 않음.
-        // 따라서, 바로 반환.
+        // multipart는 컨트롤러의 파일 스트림을 먼저 소모하지 않도록 원래 요청으로 위임한다.
         String contentType = request.getContentType();
         if (contentType != null && contentType.contains(MediaType.MULTIPART_FORM_DATA_VALUE)) {
             chain.doFilter(request, response);
             return;
         }
 
-        // Caching 가능한 Wrapper 클래스로 원본 Request Body 복사.
+        // 일반 요청은 컨트롤러보다 먼저 본문을 기록해도 후속 핸들러가 다시 읽을 수 있도록 감싼다.
         CustomCachingRequestWrapper requestWrapper = new CustomCachingRequestWrapper(request);
         ContentCachingResponseWrapper responseWrapper = new ContentCachingResponseWrapper(response);
 
@@ -81,29 +80,25 @@ public class ApiLoggingFilter extends OncePerRequestFilter {
             // Controller Logic 실행 후, Response Log 출력
             this.logResponse(responseWrapper);
 
-            // Response Wrapper가 가로채고 있던 응답 데이터를 실제 HttpServletResponse의 출력 스트림에 기록.
-            // 이에 의해, 프론트앤드가 물리적으로 데이터를 전송받을 수 있음.
+            // 로그를 남긴 뒤 래퍼가 보관하던 바이트를 원래 응답 스트림에 써야 클라이언트가 본문을 받는다.
             responseWrapper.copyBodyToResponse();
         }
     }
 
+    // 로깅이 허용된 요청의 캐시 본문과 메서드·경로·주체를 컨트롤러 실행 전에 기록한다.
     private void logRequest(CustomCachingRequestWrapper request) {
         String uri = request.getRequestURI();
         String method = request.getMethod();
         String username = SecurityUtil.getSafeUsername();
         String body;
 
-        // 본문 내용을 Byte[]로 읽어들임.
-        // ContentCachingRequestWrapper는 반드시 누군가 Body를 한 번 읽어들여야,
-        // 내부적으로 Caching 기록이 가능하다.
-        // 이는 보통 Controller 측에서 수행을 하나,
-        // 우리는 Controller 실행 전에 Request를 로그로 출력하기 위해,
-        // CustomCachingRequestWrapper를 만들어 내부적으로 미리 바디 값을 읽어들인다.
+        // 컨트롤러 실행 전에도 래퍼가 이미 읽어 둔 본문을 사용할 수 있다.
         body = new String(request.getContentAsByteArray());
 
         log.info("[REQUEST] [{}] {} {} | Body: {}", username, method, uri, body);
     }
 
+    // 캐시한 응답의 상태와 원래 바이트 길이를 기록하고 로그 본문은 200문자에서 제한한다.
     private void logResponse(ContentCachingResponseWrapper response) {
         byte[] content = response.getContentAsByteArray();
         String body = new String(content);

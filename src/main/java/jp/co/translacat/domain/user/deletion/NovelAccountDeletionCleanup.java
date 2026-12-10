@@ -35,6 +35,9 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
         return "NOVEL";
     }
 
+    /**
+     * 개인 작업과 오디오 객체 정리에 필요한 스키마를 읽기 전용 쿼리로 확인한다.
+     */
     @Override
     public void requireReady() {
         jdbc.queryForList(
@@ -61,6 +64,12 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
         }
     }
 
+    /**
+     * 접수된 계정의 소설 작업을 정리하고 그 계정의 오디오 삭제를 확인한다.
+     * @param operation 이미 정리 상태로 전환한 사용자와 작업 ID
+     * @return 오디오 삭제 큐와 쓰기 상태도 해결됐으면 true, 다음 재시도가 필요하면 false
+     * @throws RuntimeException 정리할 사용자 또는 파일 대상이 유효하지 않거나 저장소 작업이 실패한 경우
+     */
     @Override
     public boolean clean(AccountDeletionStore.Operation operation) {
         transactions.executeWithoutResult(status -> {
@@ -90,6 +99,8 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
                             key.attempts(), operation.operationId(), key.identity(), key.attempts());
                 }
             }
+
+            // 대상 키를 작업 큐에 저장한 뒤 개인 행을 지워 다음 시도에 오디오 정리 정보를 잃지 않게 한다.
             purgePersonalRows(operation.userId());
         });
 
@@ -117,6 +128,8 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
                     "UPDATE novel_account_deletion_audio SET completed=TRUE WHERE operation_id=? AND identity_hash=?",
                     operation.operationId(), key.identity());
         }
+
+        // 외부 삭제 결과와 발송했던 쓰기 상태를 별도로 확인해 늦게 객체가 생성될 가능성이 남은 동안 큐를 유지한다.
         boolean complete =
                 jdbc.queryForObject(
                         "SELECT COUNT(*) FROM novel_account_deletion_audio WHERE operation_id=? AND completed=FALSE",
@@ -141,6 +154,7 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
         return complete;
     }
 
+    // 호출자가 사용자 잠금을 보유한 상태에서 개인 작업과 참조를 정리한다. 공유 목록에 필요한 캐시는 익명화한다.
     private void purgePersonalRows(long userId) {
         // 다른 계정의 목록 생성도 캐시 행을 잠근 뒤 item을 연결하므로 참조 검사와 삭제가 엇갈리지 않는다.
         jdbc.queryForList(
@@ -160,6 +174,8 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
             jdbc.update("DELETE FROM novel_repair WHERE cache_key=?", key);
             jdbc.update("DELETE FROM novel_initial_attempt WHERE cache_key=?", key);
         }
+
+        // 공유 작업과 진단 자식의 참조를 분리한 뒤 사용자 소유 작업과 개인 음성 메타데이터를 제거한다.
         jdbc.update("DELETE FROM novel_translation_job WHERE actor_id=?", userId);
         jdbc.update("DELETE FROM novel_idempotency WHERE actor_id=?", userId);
         jdbc.update("DELETE FROM novel_glossary WHERE actor_id=?", userId);

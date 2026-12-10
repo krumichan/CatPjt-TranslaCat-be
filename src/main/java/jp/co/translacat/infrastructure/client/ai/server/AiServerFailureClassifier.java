@@ -23,6 +23,7 @@ final class AiServerFailureClassifier {
     private AiServerFailureClassifier() {
     }
 
+    // 예외와 원인 체인을 순서대로 읽어 전송·응답·설정 실패 코드를 반환한다. 순환하는 원인은 객체 중복 검사로 중단한다.
     static AiServerFailureCode classify(Throwable failure) {
         Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         boolean webClientRequestFailure = false;
@@ -41,14 +42,17 @@ final class AiServerFailureClassifier {
                     return AiServerFailureCode.HTTP_5XX;
                 }
             }
-            if (current instanceof ConnectTimeoutException || current instanceof ReadTimeoutException
-                    || current instanceof SocketTimeoutException || current instanceof TimeoutException) {
+            if (current instanceof ConnectTimeoutException
+                    || current instanceof ReadTimeoutException
+                    || current instanceof SocketTimeoutException
+                    || current instanceof TimeoutException) {
                 return AiServerFailureCode.CONNECT_TIMEOUT;
             }
             if (current instanceof ConnectException || current instanceof UnknownHostException
                     || current instanceof HttpRetryException) {
                 return AiServerFailureCode.CONNECT_FAILURE;
             }
+            // WebClient가 포장만 한 예외는 기록하고 더 구체적인 원인이 있는지 계속 찾는다.
             if (current instanceof WebClientRequestException) {
                 webClientRequestFailure = true;
                 continue;

@@ -5,7 +5,9 @@ import jp.co.translacat.domain.voice.dto.request.VoiceSessionCreateRequestDto;
 import jp.co.translacat.domain.voice.dto.request.VoiceSessionUpdateRequestDto;
 import jp.co.translacat.domain.voice.dto.response.*;
 import jp.co.translacat.domain.voice.enums.VoiceChannel;
+import jp.co.translacat.domain.voice.enums.VoiceProcessingMode;
 import jp.co.translacat.domain.voice.facade.VoiceSessionFacade;
+import jp.co.translacat.domain.voice.service.VoiceSessionCommandService;
 import jp.co.translacat.global.dto.ResponseDto;
 import jp.co.translacat.global.security.UserPrincipal;
 import jp.co.translacat.global.utils.ResponseUtil;
@@ -18,6 +20,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/voice/sessions")
@@ -25,6 +28,14 @@ import java.time.LocalDateTime;
 @PreAuthorize("hasAnyRole('USER','ADMIN')")
 public class VoiceSessionController {
     private final VoiceSessionFacade voiceSessionFacade;
+    private final VoiceSessionCommandService voiceSessionCommands;
+
+    /** 現在の利用者が選択できる音声処理モードを返す。 */
+    @GetMapping("/processing-modes")
+    public ResponseDto<Map<VoiceProcessingMode, Boolean>> processingModes(
+            @AuthenticationPrincipal UserPrincipal userPrincipal) {
+        return ResponseUtil.ok(voiceSessionCommands.processingModes(SecurityUtil.getLoginUserId(userPrincipal)));
+    }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)

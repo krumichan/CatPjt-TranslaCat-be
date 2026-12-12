@@ -5,6 +5,7 @@ import jp.co.translacat.domain.voice.entity.VoiceSession;
 import jp.co.translacat.domain.voice.entity.VoiceSessionChannel;
 import jp.co.translacat.domain.voice.enums.VoiceChannel;
 import jp.co.translacat.domain.voice.enums.VoiceChannelStatus;
+import jp.co.translacat.domain.voice.enums.VoiceProcessingMode;
 import jp.co.translacat.domain.voice.model.VoiceStreamContext;
 import jp.co.translacat.domain.voice.repository.VoiceSegmentRepository;
 import jp.co.translacat.domain.voice.repository.VoiceSessionChannelRepository;
@@ -37,6 +38,13 @@ public class VoiceStreamCommandService {
     public VoiceStreamContext open(Long userId, String sessionId, VoiceChannel channel, String connectionId) {
         VoiceSession session = sessionRepository.findOwnedForUpdate(sessionId, userId).orElseThrow(this::notFound);
 
+        // 既存セッションの再接続時にも現在の権限を確認する。旧セッションは実時間字幕の経路を使う。
+        VoiceProcessingMode mode = VoiceProcessingMode.fromSnapshot(session.getPolicySnapshot());
+        if (mode != null && !mode.allows(session.getUser().getAuthority())) {
+            throw new BusinessException("Voice processing mode is not allowed.", VoiceErrorCode.ROLE_NOT_ALLOWED);
+        }
+
+        // セッションを先にロックし、状態と利用枠を確認してからチャネルを接続準備中へ進める。
         validateStreamable(userId, session);
 
         VoiceSessionChannel sessionChannel =

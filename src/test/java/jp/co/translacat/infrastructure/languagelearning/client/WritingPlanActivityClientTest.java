@@ -17,6 +17,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
 class WritingPlanActivityClientTest {
+    // 삭제 요청은 원래 revision을 전달하고 응답으로 확인된 계획 ID가 대상과 일치해야 성공한다.
     @Test
     void forwardsDeletionRevisionAndRejectsAnotherPlanInResponse() throws Exception {
         // 준비: 원격 삭제 요청은 인증된 owner와 원래 revision만 전달한다.
@@ -31,6 +32,8 @@ class WritingPlanActivityClientTest {
                 .andExpect(header("Authorization", org.hamcrest.Matchers.startsWith("Bearer ")))
                 .andExpect(content().json("{\"planRevision\":2}", true))
                 .andRespond(withSuccess("{\"dailySetId\":-7,\"deleted\":true}", MediaType.APPLICATION_JSON));
+
+        // 첫 응답과 같은 삭제 확인을 다른 계획에 대해 반환해 잘못된 계획 성공이 거절되는지 확인한다.
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/writing/curated/plans/-8/delete"))
                 .andRespond(withSuccess("{\"dailySetId\":-7,\"deleted\":true}", MediaType.APPLICATION_JSON));
 

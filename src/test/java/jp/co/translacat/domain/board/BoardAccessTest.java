@@ -25,6 +25,7 @@ class BoardAccessTest {
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder(4);
     private final BoardAccess access = new BoardAccess(jwt, jdbc, encoder, new AuthAttemptLimiter());
 
+    // 현재 일반 역할인 사용자에게 관리자 게시판을 숨기며 세션 지문 계산을 위해 JWT에 접근하지 않는지 확인한다.
     @Test
     void adminBoardRequiresCurrentAdminRole() {
         // 준비
@@ -39,6 +40,7 @@ class BoardAccessTest {
         verifyNoInteractions(jwt);
     }
 
+    // 일반 사용자는 별도 ID의 관리자 게시판 목록을 열거나 게시판을 개설할 수 없으며 처리 서비스까지 도달하지 않는지 검증한다.
     @Test
     void nonAdministratorCannotCreateOrOpenAnAdminForum() {
         // 준비: 일반 회원 세션과 별개 ID를 가진 관리자 전용 게시판을 준비한다.
@@ -47,8 +49,8 @@ class BoardAccessTest {
         when(principal.user().getAuthority()).thenReturn(Role.USER);
         var service = mock(BoardService.class);
         var forums = mock(BoardForumRepository.class);
-        var controller = new BoardController(service, access, mock(BoardAttachments.class), forums,
-                mock(BoardRepository.class));
+        var directory = new BoardDirectory(access, forums, mock(BoardRepository.class));
+        var controller = new BoardController(service, access, mock(BoardAttachments.class), directory);
         String id = UUID.randomUUID().toString();
         when(forums.find(id)).thenReturn(new BoardDtos.Forum(id, Board.ADMIN, "Staff"));
 
@@ -61,6 +63,7 @@ class BoardAccessTest {
     }
 
 
+    // 올바른 비밀번호가 만든 열람 권한이 항목·버전·열람자·로그인 세션에 묶여 다른 사용자나 편집 버전에서 재사용되지 않는지 검증한다.
     @Test
     void grantIsScopedToEntryViewerAndSession() {
         // 준비
@@ -78,6 +81,8 @@ class BoardAccessTest {
         assertThatThrownBy(() -> access.unlock(correctSession, row, "wrong password"))
                 .isInstanceOf(BoardException.class)
                 .hasMessage("BOARD_WRONG_PASSWORD");
+
+        // 틀린 값의 거절을 확인한 뒤 올바른 비밀번호로 저장을 유도해 저장 범위와 읽기 검사 키를 비교한다.
         access.unlock(correctSession, row, password);
         verify(jdbc).update(anyString(), eq(id.toString()), eq(7L), eq("first"), eq(1), eq(1));
         assertThat(access.unlocked(correctSession, row)).isTrue();

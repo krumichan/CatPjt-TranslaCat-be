@@ -56,6 +56,15 @@ public class NovelRankingService {
                 .orElseThrow(() -> new EntityNotFoundException("지원하지 않는 플랫폼입니다: " + platformCode));
     }
 
+    /**
+     * 기간·장르에 맞는 플랫폼 순위 한 페이지를 수집하고 필요한 작품 번역을 채운다.
+     * @param platformCode 순위를 제공하는 플랫폼
+     * @param period 플랫폼별 집계 기간
+     * @param genreId 외부 장르 식별자
+     * @param page 요청할 페이지 번호
+     * @return 원래 순위와 페이지 이동 정보를 보존한 응답. 작품 저장은 트랜잭션 완료 이후 처리한다.
+     * @throws EntityNotFoundException 플랫폼 수집 전략을 찾을 수 없을 때
+     */
     @Transactional
     @SneakyThrows
     public NovelRankingPageResponseDto list(PlatformCode platformCode, String period, String genreId, int page) {
@@ -68,12 +77,13 @@ public class NovelRankingService {
 
         String url = strategy.getUrl(urlTemplate.getUrlPattern(), period, genreId, page);
 
+        // 플랫폼 전략으로 순위를 수집한 뒤 확보한 작품 ID로 기존 번역을 조회한다.
         NovelRankingContext scrapped = strategy.scrape(url);
         List<NovelContext> scrappedRankings = scrapped.getNovelContexts();
         List<String> identifiers = scrappedRankings.stream().map(NovelContext::getIdentifier).toList();
 
         // 스크랩 한 데이터들 중 DB에 이미 존재하는 데이터 조회.
-        // 이미 존재할 경우, 번역된 내용이 있는 것으로, Gemini 요청이 필요 없음.
+        // 순위에서 수집된 식별자만 조회해 원문과 저장된 번역을 작품별로 대조한다.
         List<Novel> existingNovels = novelService.findNovels(platform.getId(), identifiers);
         Map<String, Novel> existingNovelsMap = existingNovels.stream().collect(
                 Collectors.toMap(Novel::getIdentifier, r -> r, (oldValue, newValue) -> oldValue));
@@ -81,7 +91,7 @@ public class NovelRankingService {
         // 번역이 필요한 유닛들.
         List<TranslationUnit> dirtyUnits = new ArrayList<>();
 
-        // 번역이 필요한 유닛들만 추출.
+        // 저장된 원문과 비교해 변경된 필드만 골라 루비와 번역을 새로 준비한다.
         for (NovelContext ctx : scrappedRankings) {
             Novel existing = existingNovelsMap.get(ctx.getIdentifier());
 
@@ -96,13 +106,13 @@ public class NovelRankingService {
             dirtyUnits.addAll(currentUnits);
         }
 
-        // 변경된 조각들만 벌크로 Gemini 번역 요청.
+        // 모든 작품의 변경 분량을 모은 뒤 번역 서비스에 전달한다.
         if (!dirtyUnits.isEmpty()) {
             // Gemini 요청 - 한글 번역.
             this.translationExecutor.execute(dirtyUnits, AiRuleType.RANK, TranslationType.AI_SERVER);
         }
 
-        // 번역된 내용 DB 저장 또는 갱신.
+        // 현재 트랜잭션의 처리가 끝난 뒤 작품 저장을 넘기고, 응답은 수집한 순서 정보로 구성한다.
         TransactionUtil.runAfterCompletion(() -> this.novelSafeSaver.saveNovels(platform, genreId, scrappedRankings));
 
         return NovelRankingPageResponseDto.of(scrapped.getPageNumberContext(), scrappedRankings);

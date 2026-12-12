@@ -25,10 +25,16 @@ public class LearningProfileQueryService {
     private final VocabularyMasteryQueryService vocabulary;
     private final UserSettingsGateway settings;
 
+    /**
+     * 현재 활성 학습 언어의 사용자 성장 프로필을 조회한다.
+     * 프로필이 생성되기 전에는 레벨 테스트 필요 상태와 빈 집계를 돌려준다.
+     */
     public ProfileResponseDto getProfile(Long userId) {
         // 익일 예약 언어를 LL에서 먼저 승격해 성장·어휘 조회가 같은 활성 언어를 사용하게 한다.
         settings.get(userId);
         GrowthSnapshot value = growth.snapshot(userId);
+
+        // 아직 성장 프로필이 없는 사용자는 점수 없이 레벨 테스트 진입 상태를 표시한다.
         var p = value.profile();
         if (p == null)
             return new ProfileResponseDto("PROFILE", LearningProfileState.LEVEL_TEST_REQUIRED, null, null, null,
@@ -37,6 +43,8 @@ public class LearningProfileQueryService {
                     List.of(), List.of(), List.of(), List.of(),
                     new jp.co.translacat.domain.languagelearning.practice.dto.response
                             .VocabularyMasterySummaryResponseDto(0, 0, 0, 0, 0, 0, 0, List.of()));
+
+        // 프로필이 생성된 경우에만 어휘 요약을 읽고 대시보드 표시용 개수 제한을 적용한다.
         return new ProfileResponseDto(p.profileVersion(), p.state(), p.baseLevelScore(), p.calibrationStartedDate(),
                 p.calibrationCompletedDate(),
                 new SkillScoresResponseDto(p.meaningScore(), p.grammarScore(), p.vocabularyScore(),

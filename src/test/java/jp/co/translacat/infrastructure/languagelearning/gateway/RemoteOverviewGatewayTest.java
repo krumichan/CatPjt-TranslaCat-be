@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class RemoteOverviewGatewayTest {
+    // 이전에 쓰던 비활성 값이 있어도 학습 개요에 필요한 실제 전송 빈이 없으면 시작이 실패해야 한다.
     @Test
     void missingRequiredClientFailsStartupEvenWithRetiredFalseSetting() {
         // 준비: 없어진 OFF 값을 전달해도 실제 원격 client 구성을 생략할 수 없다.
@@ -23,12 +24,14 @@ class RemoteOverviewGatewayTest {
 
         // 실행 / 검증: 필수 전송 빈 누락은 비활성 503 상태로 기동하지 않고 시작 시 실패한다.
         runner.run(context -> {
+            // 실패 원인에 필요한 클라이언트 빈과 RestClient 타입이 있는지 확인해 의도한 조립 문제가 맞는지 검사한다.
             assertNotNull(context.getStartupFailure());
             assertTrue(context.getStartupFailure().getMessage().contains("languageLearningOverviewClient"));
             assertTrue(context.getStartupFailure().getMessage().contains("RestClient"));
         });
     }
 
+    // 실제 Spring 컨텍스트의 학습 개요 게이트웨이가 같은 조건을 한 번 전달하고 원래 오류를 보존하는지 확인한다.
     @Test
     void enabledClientIsSelectedOnceAndRemoteFailureIsPreserved() {
         // 준비: Gateway와 실제 전송 클래스가 함께 존재할 때 우선 빈 선택도 확인한다.
@@ -51,6 +54,8 @@ class RemoteOverviewGatewayTest {
             assertInstanceOf(RemoteOverviewGateway.class, gateway);
             assertSame(failure, actual);
             verify(client, times(1)).get(123L, "/dashboard", query, Object.class);
+
+            // 원래 요청 횟수를 검증한 다음 대역의 추가 호출이 없는지도 검사한다.
             verifyNoMoreInteractions(client);
         });
     }

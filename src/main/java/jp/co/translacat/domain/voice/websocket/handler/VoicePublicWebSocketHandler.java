@@ -55,18 +55,25 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
 
     private final Map<String, VoiceRelayConnection> connections = new ConcurrentHashMap<>();
 
+    /**
+     * 인증된 공개 세션의 Voice 상태를 열고 등록한 뒤 AI 소켓을 비동기로 연결한다.
+     * @param session 핸드셰이크의 사용자, 업무 세션, 채널 속성이 있는 공개 소켓
+     */
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
         Long userId = (Long) session.getAttributes().get(ATTR_USER_ID);
         String voiceSessionId = (String) session.getAttributes().get(ATTR_SESSION_ID);
         VoiceChannel channel = (VoiceChannel) session.getAttributes().get(ATTR_CHANNEL);
 
-        if (userId == null || voiceSessionId == null || channel == null
+        if (userId == null
+                || voiceSessionId == null
+                || channel == null
                 || !connectionRegistry.isAccountActive(userId)) {
             closeQuietly(session, CloseStatus.POLICY_VIOLATION);
             return;
         }
 
+        // 인증 조건을 확인한 뒤 저장된 스트림 상태부터 연다. 업무 세션을 열 수 없으면 AI로 연결하지 않는다.
         String connectionId = session.getId();
         VoiceStreamContext context;
         try {
@@ -81,20 +88,23 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
         VoiceRelayConnection relay =
                 new VoiceRelayConnection(context, safeSession, policy, error -> onAsyncError(connectionId, error));
 
+        // 이벤트와 오류 콜백이 먼저 도착해도 중계 상태를 조회할 수 있게 AI 연결보다 먼저 등록한다.
         connections.put(connectionId, relay);
         connectionRegistry.register(voiceSessionId, connectionId, relay);
 
         aiStreamClient
-                .connect(context,
-                        text
-                        -> onAiText(connectionId, text),
-                        error -> onAsyncError(connectionId, error), () -> onAiClosed(connectionId))
+                .connect(
+                        context,
+                        text -> onAiText(connectionId, text),
+                        error -> onAsyncError(connectionId, error),
+                        () -> onAiClosed(connectionId))
                 .whenComplete((ai, error) -> {
                     if (error != null) {
                         onAsyncError(connectionId, error);
                         return;
                     }
 
+                    // AI 연결이 늦게 성공해도 현재 공개 중계가 닫혔다면 소켓을 폐기한다. 살아 있는 연결만 준비 기한을 감시한다.
                     VoiceRelayConnection current = connections.get(connectionId);
                     if (current == null || current.isTerminated()) {
                         ai.abort();
@@ -106,6 +116,11 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
                 });
     }
 
+    /**
+     * 공개 소켓의 음성 프레임을 등록된 AI 중계에 전달한다. 큐 포화와 유효하지 않은 입력은 각각 오류로 알리고 연결을 닫는다.
+     * @param session 인증과 중계 등록이 완료된 공개 소켓
+     * @param message 현재 프레임의 바이너리 데이터
+     */
     @Override
     protected void handleBinaryMessage(WebSocketSession session, BinaryMessage message) {
         VoiceRelayConnection relay = connections.get(session.getId());
@@ -114,6 +129,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
             return;
         }
 
+        // 중계가 있는지 확인 후 버퍼의 남은 음성 데이터만 전달한다.
         ByteBuffer payload = message.getPayload();
         byte[] bytes = new byte[payload.remaining()];
         payload.get(bytes);
@@ -121,6 +137,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
         try {
             relay.acceptAudio(bytes);
         } catch (BackpressureException e) {
+            // 접속 종료 전에 재시도 판단에 필요한 포화 상태를 저장하고 클라이언트에 알린다.
             streamCommandService.markBackpressured(relay.context());
             relay.sendPublic(backpressureEvent(relay, e.getBufferedAudioMs()));
             relay.forceClose(TRY_AGAIN_LATER);
@@ -130,6 +147,11 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
         }
     }
 
+    /**
+     * 공개 소켓의 flush·close 제어를 해석해 현재 중계에 전달한다. 알려지지 않은 명령은 정책 오류로 소켓을 닫는다.
+     * @param session 등록된 공개 소켓
+     * @param message JSON 제어 프레임
+     */
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         VoiceRelayConnection relay = connections.get(session.getId());
@@ -142,6 +164,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
             JsonNode control = objectMapper.readTree(message.getPayload());
             VoiceStreamControlType type = parseControlType(control.path("type").asText());
 
+            // 허용한 제어 종류를 판별한 뒤 flush는 전달하고 close는 끝까지 비우는 종료 시퀀스를 요청한다.
             switch (type) {
                 case STREAM_FLUSH -> relay.sendControl(message.getPayload());
                 case STREAM_CLOSE -> relay.closeGracefully(control.path("reason").asText("REQUESTED"));
@@ -160,6 +183,11 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
         onAsyncError(session.getId(), exception);
     }
 
+    /**
+     * 브라우저 연결 종료를 DB의 오류 또는 연결 해제로 남긴 뒤 중계 등록과 소켓 자원을 정리한다.
+     * @param session 종료된 공개 소켓
+     * @param status 공개 소켓에서 전달받은 종료 상태
+     */
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         VoiceRelayConnection relay = connections.get(session.getId());
@@ -179,6 +207,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
             // Stale-session cleanup is the final DB safety net.
         }
 
+        // 저장 시도 뒤 동일한 중계만 등록에서 제거하고 상류까지 정리한다.
         connections.remove(session.getId(), relay);
         connectionRegistry.remove(relay.context().sessionId(), session.getId());
         relay.forceClose(status);
@@ -192,6 +221,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
         }
     }
 
+    // 아직 활성인 소유 연결에 AI 이벤트를 검증·중계한다. 종료 확인이나 사용 한도에 따라 연결 상태도 처리한다.
     private void onAiText(String connectionId, String rawJson) {
         VoiceRelayConnection relay = connections.get(connectionId);
         if (relay == null || relay.isTerminated()) {
@@ -214,6 +244,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
                 relay.markReady();
             }
 
+            // 준비 이벤트는 중계 상태에 먼저 반영한 뒤 이벤트를 공개한다. 닫기와 한도 처리는 공유된 결과를 보낸 다음 처리한다.
             relay.sendPublic(processed.publicJson());
 
             if (processed.streamClosed()) {
@@ -230,6 +261,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
         }
     }
 
+    // 이미 닫힌 공개 중계는 건너뛰고, 확인 이벤트를 받기 전에 AI 소켓이 닫히면 비동기 연결 오류로 처리한다.
     private void onAiClosed(String connectionId) {
         VoiceRelayConnection relay = connections.get(connectionId);
         if (relay == null || relay.isTerminated()) {
@@ -243,6 +275,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
                         VoiceErrorCode.AI_CONNECTION_CLOSED));
     }
 
+    // 한 연결의 첫 실패를 분류해 HTTP 대기자와 소켓에 알리고 채널 상태 및 연결을 정리한다.
     private void onAsyncError(String connectionId, Throwable error) {
         VoiceRelayConnection relay = connections.get(connectionId);
         // 오류 알림 전송도 실패할 수 있으므로 같은 연결의 오류 처리는 한 번만 수행한다.
@@ -267,6 +300,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
         log.warn("Voice stream failed session={} channel={} code={} errorType={}", relay.context().sessionId(),
                 relay.context().channel(), code, cause.getClass().getSimpleName());
 
+        // 실패 원인을 공유한 뒤 DB에 오류를 남긴다. DB 상태 기록이 실패해도 원래 오류 알림과 연결 정리는 진행한다.
         try {
             streamCommandService.markError(relay.context());
         } catch (RuntimeException ignored) {
@@ -280,6 +314,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
         }
     }
 
+    // 완료 future가 감싼 예외를 원래 실패 분류에 사용할 수 있도록 풀어 반환한다.
     private Throwable unwrapAsyncError(Throwable error) {
         Throwable cause = error;
         while ((cause instanceof CompletionException || cause instanceof ExecutionException)
@@ -305,6 +340,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
         });
     }
 
+    // 공개 큐 포화 이벤트를 구성한다. 직렬화 실패 시 최소 오류 코드를 담은 JSON을 반환한다.
     private String backpressureEvent(VoiceRelayConnection relay, long bufferedAudioMs) {
         try {
             var root = objectMapper.createObjectNode();
@@ -329,6 +365,7 @@ public class VoicePublicWebSocketHandler extends AbstractWebSocketHandler {
         }
     }
 
+    // 공개 게이트웨이 오류와 재접속 가능 표시를 구성한다. 직렬화가 실패하면 기본 내부 오류 JSON을 반환한다.
     private String gatewayErrorEvent(VoiceRelayConnection relay, String code, boolean retryable) {
         try {
             var root = objectMapper.createObjectNode();

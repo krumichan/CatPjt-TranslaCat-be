@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class LanguageLearningTransportTest {
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
 
+    // 임의 로컬 포트와 합성 키를 사용하는 독립 LL 클라이언트 설정을 만든다.
     private LanguageLearningClientProperties properties(int port) {
         var p = new LanguageLearningClientProperties();
         p.setUrl("http://127.0.0.1:" + port);
@@ -32,6 +33,7 @@ class LanguageLearningTransportTest {
         return p;
     }
 
+    // 실제 JDK 전송이 loopback의 설정 요청에 PATCH·인증 헤더·JSON 본문을 붙이고 응답을 해석하는지 확인한다.
     @Test
     void actualJdkTransportSendsPatchAndJwt() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -39,6 +41,8 @@ class LanguageLearningTransportTest {
         var bearer = new AtomicReference<String>();
         var body = new AtomicReference<String>();
         byte[] response = mapper.writeValueAsBytes(SettingsSnapshotFixtures.userDto());
+
+        // 먼저 서버에 실제 수신 메서드·헤더·본문을 따로 저장해 클라이언트 값에 의존하지 않고 검증한다.
         server.createContext("/internal/v1/language-learning/settings", exchange -> {
             try (exchange) {
                 method.set(exchange.getRequestMethod());
@@ -57,6 +61,8 @@ class LanguageLearningTransportTest {
                     new LanguageLearningInternalJwtProvider(p, Clock.systemUTC()), mapper);
             var result = client.updateUserSettings(
                     123L, new UserSettingUpdateRequestDto(null, null, null, 7, null, null, null, null, null));
+
+            // 설정 변경을 실행한 후 전송에 기록된 세 항목과 역직렬화 결과를 함께 대조한다.
             assertEquals("PATCH", method.get());
             assertTrue(bearer.get().startsWith("Bearer "));
             assertEquals(7, mapper.readTree(body.get()).get("dailySentenceCount").asInt());
@@ -66,6 +72,7 @@ class LanguageLearningTransportTest {
         }
     }
 
+    // 리다이렉트 응답이 와도 그 경로로 내부 토큰이나 요청을 넘기지 않는지 검증한다.
     @Test
     void redirectNeverForwardsBearerToAnotherPath() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -76,6 +83,8 @@ class LanguageLearningTransportTest {
                 exchange.sendResponseHeaders(302, -1);
             }
         });
+
+        // 원래 경로가 반환한 Location을 따라 갔는지 별도 경로의 진입 횟수로 확인한다.
         server.createContext("/unexpected", exchange -> {
             redirected.incrementAndGet();
             exchange.close();
@@ -93,6 +102,7 @@ class LanguageLearningTransportTest {
         }
     }
 
+    // 자격 증명·추가 경로·쿼리 및 원격 평문 HTTP를 원점 설정에서 거부하는지 확인한다.
     @Test
     void credentialsAndUnexpectedBasePathsAreRejected() {
         var p = properties(8081);
@@ -101,6 +111,8 @@ class LanguageLearningTransportTest {
             p.setUrl(value);
             assertThrows(IllegalStateException.class, () -> LanguageLearningClientConfiguration.validate(p));
         }
+
+        // 거절 케이스를 확인한 뒤 정상 원격 HTTPS 원점은 허용되는지 대조한다.
         p.setUrl("https://ll.example.test");
         LanguageLearningClientConfiguration.validate(p);
     }

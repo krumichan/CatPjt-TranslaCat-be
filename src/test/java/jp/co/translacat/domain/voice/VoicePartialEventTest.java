@@ -44,6 +44,7 @@ class VoicePartialEventTest {
     private final VoiceRelayConnection relay =
             new VoiceRelayConnection(context, socket, policy, error -> { throw new AssertionError(error); });
 
+    // 번역이 없는 원문 미리보기도 재연결 번호로 중계하고 저장·사용량 경로에는 들어가지 않는지 확인한다.
     @Test
     void sourceOnlyPreviewKeepsExistingContractWithoutPersistence() throws Exception {
         // 준비: 이전 AI의 원문 전용 이벤트도 같은 계약으로 허용한다.
@@ -61,6 +62,7 @@ class VoicePartialEventTest {
         verifyNoInteractions(finals, streams, usage);
     }
 
+    // 최신 미리보기에서 번역을 null로 보낼 때 기존 번역 값을 지울 수 있는지 확인한다.
     @Test
     void translationPreviewRelaysFullSnapshotsAndCanBeCleared() throws Exception {
         // 준비: 원문과 번역은 하나의 revision으로 갱신하며 번역은 null로 지울 수 있다.
@@ -78,6 +80,7 @@ class VoicePartialEventTest {
         verifyNoInteractions(finals, streams, usage);
     }
 
+    // 역순으로 온 리비전과 이미 전달한 리비전은 숨기고 더 높은 리비전은 다시 전달하는지 확인한다.
     @Test
     void olderAndDuplicateRevisionsCannotReplaceNewerPreview() {
         // 준비 및 실행: 네트워크 중복/역순 전달을 모사한다.
@@ -94,6 +97,7 @@ class VoicePartialEventTest {
         verifyNoInteractions(finals, streams, usage);
     }
 
+    // 잘못된 리비전 타입과 표현 범위를 각각 거절하고 저장·상태 갱신·사용량 계산을 시작하지 않는지 검사한다.
     @ParameterizedTest
     @ValueSource(
             strings = {"null", "0", "-1", "1.5", "1.0", "\"2\"", "true", "9007199254740992", "9223372036854775808"})
@@ -107,6 +111,7 @@ class VoicePartialEventTest {
         verifyNoInteractions(finals, streams, usage);
     }
 
+    // Java int보다 큰 리비전도 JavaScript 안전 정수 범위에서는 허용되며 이후 더 작은 값보다 우선하는지 검증한다.
     @Test
     void safeIntegerRevisionDoesNotOverflowJavaInteger() {
         // 준비
@@ -118,6 +123,7 @@ class VoicePartialEventTest {
         verifyNoInteractions(finals, streams, usage);
     }
 
+    // 발화 번호의 잘못된 타입과 안전하지 않은 값을 먼저 거절해 기존 발화 번호로 합쳐지지 않는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"0", "-1", "1.5", "1.0", "\"2\"", "true", "9007199254740992", "9223372036854775808"})
     void malformedSequenceCannotAliasAnotherUtterance(String sequence) throws Exception {
@@ -130,6 +136,7 @@ class VoicePartialEventTest {
         verifyNoInteractions(finals, streams, usage);
     }
 
+    // AI 발화 번호에 오프셋을 합한 값이 최대 안전 정수면 허용하고 한 칸을 넘으면 거절하는지 확인한다.
     @Test
     void reconnectOffsetCannotExceedSafeSequenceBoundary() throws Exception {
         // 준비: 로컬 번호는 안전해도 reconnect offset을 합친 최종 번호가 넘칠 수 있다.
@@ -145,6 +152,7 @@ class VoicePartialEventTest {
         verifyNoInteractions(finals, streams, usage);
     }
 
+    // 저장된 오프셋이 음수거나 더할 수 있는 범위를 넘으면 새 발화 번호를 만들 수 없는지 확인한다.
     @ParameterizedTest
     @ValueSource(longs = {-1L, 9_007_199_254_740_991L, Long.MAX_VALUE})
     void invalidStoredOffsetCannotOverflowOrReuseAnIdentity(long offset) {
@@ -160,6 +168,7 @@ class VoicePartialEventTest {
                         error -> assertThat(error.getErrorCode()).isEqualTo(VoiceErrorCode.INVALID_EVENT_SCHEMA));
     }
 
+    // 원문과 번역 미리보기 각각의 문자 수를 제한하고, 넘긴 이벤트의 저장·과금·상태 갱신을 막는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"sourceText", "translatedText"})
     void previewTextIsBounded(String field) {
@@ -171,6 +180,7 @@ class VoicePartialEventTest {
         verifyNoInteractions(finals, streams, usage);
     }
 
+    // 번역 미리보기 대상 언어가 현재 세션과 일치하는 지원 문자열이 아니면 거절되는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"null", "42", "\"\"", "\"ja\""})
     void translatedPreviewRequiresSessionTargetLanguage(String targetLanguage) throws Exception {
@@ -183,6 +193,7 @@ class VoicePartialEventTest {
         verifyNoInteractions(finals, streams, usage);
     }
 
+    // 비문자열과 빈 번역은 기존 번역을 지울 수 있는 명시적인 null과 다른 입력으로 처리하는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"42", "true", "\"\"", "\"   \""})
     void malformedTranslatedTextIsRejected(String translatedText) throws Exception {
@@ -195,6 +206,7 @@ class VoicePartialEventTest {
         verifyNoInteractions(finals, streams, usage);
     }
 
+    // 발화의 확정 또는 종료가 한 번 도착하면 리비전이 더 커도 미리보기를 다시 공개할 수 없는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"TRANSCRIPT_FINAL", "VOICE_PIPELINE_COMPLETED", "VOICE_PIPELINE_FAILED", "NO_SPEECH"})
     void finalOrTerminalEventsBlockLatePreview(String finalType) {
@@ -212,6 +224,7 @@ class VoicePartialEventTest {
         assertThat(late.suppressed()).isTrue();
     }
 
+    // 종료 요청 뒤 마지막 확정 원문을 순서대로 중계하고 늦은 미리보기를 막으며, 스트림 종료 확인 전에는 완료하지 않는지 검증한다.
     @Test
     void stopDrainsFinalResultBeforeStreamClosedAndSuppressesLatePreview() throws Exception {
         // 준비: 종료 요청 후에도 마지막 확정 결과를 전달할 public/AI 연결을 구성한다.

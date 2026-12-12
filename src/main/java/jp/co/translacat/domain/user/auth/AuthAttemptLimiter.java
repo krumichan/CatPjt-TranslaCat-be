@@ -37,10 +37,18 @@ public class AuthAttemptLimiter {
         this.maximumKeys = maximumKeys;
     }
 
+    /**
+     * 비밀번호를 대조하기 전에 목적과 계정에 대한 검사 한 회를 예약한다. 호출 결과와 관계없이 예약은 유지된다.
+     * @param purpose 로그인이나 재설정 등 검사 목적
+     * @param identity 같은 대상의 시도를 모을 안정적인 식별자
+     * @throws AuthException 식별자가 잘못됐거나 해당 대상 또는 추적 저장소의 한도를 넘긴 경우
+     */
     public synchronized void acquire(String purpose, String identity) {
         // 입력을 작은 고정 범위로 제한한다. 이메일 대소문자와 앞뒤 공백으로 제한을 우회하지 못한다.
         AttemptKey key = new AttemptKey(canonicalPart(purpose, 64), canonicalPart(identity, 254));
         // 시스템 시각이 뒤로 보정되어도 예약 순서가 뒤집히거나 활성 기록이 조기 만료되지 않는다.
+
+        // 현재 보정값 기준으로 만료 기록을 제거해 검사 시점의 한도를 계산한다.
         Instant measured = clock.instant();
         Instant now = measured.isBefore(latestObserved) ? latestObserved : measured;
         latestObserved = now;
@@ -61,6 +69,7 @@ public class AuthAttemptLimiter {
                                                  .orElse(now.plus(WINDOW));
                 throw exceeded(retryAfter(now, firstAvailable));
             }
+
             window = new ArrayDeque<>(MAX_ATTEMPTS);
             attempts.put(key, window);
         }
@@ -72,21 +81,26 @@ public class AuthAttemptLimiter {
         if (window.size() >= MAX_ATTEMPTS) {
             throw exceeded(retryAfter(now, window.getFirst().plus(WINDOW)));
         }
+
         window.addLast(now);
     }
 
+    // 마지막 시도마저 기준 시각을 지난 키를 비우고 다음 순회 시점을 갱신한다. 호출자는 limiter 잠금을 보유한다.
     private void cleanup(Instant now, Instant cutoff, boolean force) {
         if (!force && now.isBefore(nextCleanup)) {
             return;
         }
+
         attempts.entrySet().removeIf(entry -> !entry.getValue().getLast().isAfter(cutoff));
         nextCleanup = now.plus(CLEANUP_INTERVAL);
     }
 
+    // 목적 또는 식별자의 빈 값과 비정상적인 크기를 거부하고 대소문자·앞뒤 공백을 정규화한 키를 반환한다.
     private String canonicalPart(String value, int maximumLength) {
         if (value == null || value.length() > maximumLength + 16) {
             throw invalidIdentity();
         }
+
         String normalized = value.trim().toLowerCase(Locale.ROOT);
         if (normalized.isEmpty() || normalized.length() > maximumLength) {
             throw invalidIdentity();

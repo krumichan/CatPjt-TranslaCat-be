@@ -50,6 +50,7 @@ class DictionaryPersistenceIntegrationTest {
     @Autowired private DictionaryService service;
     @Autowired private NovelRubyFormatter ruby;
 
+    // 사전 항목 등록과 교정이 실제 DB 커밋을 거쳐 새 표시에는 적용되고 기존 회차 본문과 번역은 그대로 유지되는지 확인한다.
     @Test
     void registrationAndCorrectionSurviveCommitWithoutChangingExistingEpisodeContent() {
         // 준비: 격리 DB에 이미 번역된 회차를 보존하고 Sudachi의 기본 발음을 확인한다.
@@ -63,6 +64,7 @@ class DictionaryPersistenceIntegrationTest {
         assertThat(ruby.tokens("猫").getFirst().reading()).isEqualTo("まお");
         assertThat(ruby.markup("猫")).isEqualTo("<ruby>猫<rt>まお</rt></ruby>");
 
+        // 새 발음의 저장과 표시가 일치한 것을 본 뒤 같은 표면형으로 교정해 저장 행이 하나만 남는지 검사한다.
         assertThat(service.register(request("猫", "みゃお"))).isTrue();
 
         // 검증: DB에 중복 항목이 없고 새 reader/목록 발음만 바뀌며 원문과 기존 번역은 그대로다.
@@ -73,6 +75,7 @@ class DictionaryPersistenceIntegrationTest {
         assertThat(storedContent(contentId)).isEqualTo(original);
     }
 
+    // 플랫폼·장르·작품·회차·본문의 연관 데이터를 실제 테스트 DB에 저장하고 이후 비교할 본문 ID를 반환한다.
     private long savedEpisodeContent() {
         Platform platform = new Platform();
         ReflectionTestUtils.setField(platform, "code", PlatformCode.SYOSETU);
@@ -89,11 +92,13 @@ class DictionaryPersistenceIntegrationTest {
                 "連載", "연재", "猫が歩く。", "猫が歩く。", "고양이가 걷는다.", false);
         entities.persist(novel);
 
+        // 부모 작품을 먼저 저장한 다음 그 회차와 이미 번역된 본문을 연결한다.
         Episode episode = Episode.create(novel, "1", "第一話", "第一話", "제1화");
         entities.persist(episode);
         EpisodeContent content = EpisodeContent.create(
                 episode, 1, "猫が歩く。", "<ruby>猫<rt>ねこ</rt></ruby>が歩く。", "고양이가 걷는다.");
         entities.persist(content);
+        // 검증에서 저장 행을 재조회할 수 있도록 변경을 DB에 반영한 뒤 본문 ID를 반환한다.
         entities.flush();
         return content.getId();
     }
@@ -103,6 +108,7 @@ class DictionaryPersistenceIntegrationTest {
                 (row, index) -> List.of(row.getString(1), row.getString(2), row.getString(3)), id);
     }
 
+    // 격리 테스트에서 전달할 표면형과 읽기만 담아 사전 등록 DTO를 만든다.
     private DictionaryRegisterDto request(String surface, String reading) {
         DictionaryRegisterDto value = new DictionaryRegisterDto();
         ReflectionTestUtils.setField(value, "surface", surface);

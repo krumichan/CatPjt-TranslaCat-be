@@ -23,16 +23,21 @@ import static jp.co.translacat.domain.accountbook.transaction.entity.QAccountBoo
 public class AccountBookRepositoryImpl implements AccountBookRepositoryCustom {
     private final JPAQueryFactory queryFactory;
 
+    /**
+     * 사용자가 활성 멤버인 가계부를 검색하고 최신 생성순으로 거래 집계와 역할을 반환한다.
+     * 거래가 없는 가계부도 포함하며 검색어·분류 조건은 지정한 경우에만 적용한다.
+     */
     @Override
     public List<AccountBookResponseDto> search(Long userId, AccountBookSearchRequestDto condition) {
+        // 수입과 지출 합계를 별도로 구성한 뒤 같은 집계에서 잔액과 고유 거래 수를 계산한다.
         NumberExpression<BigDecimal> incomeAmountExpression = amountExpression(AccountBookTransactionType.INCOME);
-
         NumberExpression<BigDecimal> expenseAmountExpression = amountExpression(AccountBookTransactionType.EXPENSE);
 
         NumberExpression<BigDecimal> balanceExpression = incomeAmountExpression.subtract(expenseAmountExpression);
 
         NumberExpression<Long> transactionCountExpression = accountBookTransaction.id.countDistinct();
 
+        // 활성 멤버와 통화를 연결해 접근 범위를 제한하고, 거래는 LEFT JOIN으로 묶어 빈 가계부를 보존한다.
         return queryFactory
                 .select(Projections.constructor(AccountBookResponseDto.class, accountBook.id, accountBook.name,
                         accountBook.description, accountBook.category, accountBook.currency.code,

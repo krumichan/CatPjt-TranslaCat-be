@@ -15,6 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class CatalogDisplayContractTest {
+    // 일본어 순위·검색도 기존 카드 응답의 번역 단위, 선택 조건, 도착 상태를 유지하고 표시용 루비만 추가해야 한다.
     @ParameterizedTest
     @ValueSource(strings = {"RANKING", "SEARCH"})
     void originalCatalogPreservesExistingTranslationUnitContract(String kind) {
@@ -35,6 +36,7 @@ class CatalogDisplayContractTest {
 
         // 검증: 원문·상태·selector는 유지하고 존재하지 않는 번역을 만들어 채우지 않는다.
         var expected = new CatalogModels.Text("猫", "<ruby>猫<rt>ねこ</rt></ruby>", null, null, "ko");
+        // 응답 사본의 네 표시 필드를 비교한 뒤 스냅샷의 원래 상태와 순번을 검증한다.
         var card = displayed.items().getFirst();
         assertThat(List.of(card.title(), card.author(), card.synopsis(), card.statusText()))
                 .containsExactly(expected, expected, expected, expected);
@@ -44,6 +46,7 @@ class CatalogDisplayContractTest {
         assertThat(card.arrivalSequence()).isEqualTo(1);
     }
 
+    // 일본어 읽기 보강이 영어 번역문, 목표 언어와 카탈로그 도착 순서를 변경하지 않는지 확인한다.
     @Test
     void rubyFormattingPreservesEnglishTranslationAndLanguageIdentity() {
         // 준비: DB에는 영어로 완료된 제목·소개가 있고 일본어 표시에만 발음이 필요하다.
@@ -61,6 +64,7 @@ class CatalogDisplayContractTest {
         var displayed = new CatalogQueryService(store, ruby).snapshot(1, "snapshot");
 
         // 검증: 응답 전용 표기 때문에 저장 번역·언어·상태·도착 순서가 소실되지 않는다.
+        // 일본어 표시가 바뀐 값과 영어 번역 및 작업 식별이 남은 값을 함께 대조한다.
         assertThat(displayed.items().getFirst().title())
                 .isEqualTo(new CatalogModels.Text("猫", "<ruby>猫<rt>ねこ</rt></ruby>", null, "Cat", "en"));
         assertThat(displayed.items().getFirst().arrivalSequence()).isEqualTo(1);

@@ -34,6 +34,11 @@ public class NovelTocStore {
         }
     }
 
+    /**
+     * 동일한 목차 입력에 대해 한 호출만 새 작업을 선점하도록 DB에 등록한다.
+     * @return 새 소유권, 또는 같은 키의 기존 완료 결과
+     * @throws NovelProblem 선점된 실행이 진행 중이거나 이전 결과를 사용할 수 없을 때
+     */
     public Claim claim(String key, String work, String operation, String policy, String input) {
         // 계정 ID 없이 입력 fingerprint를 PK로 삼는다. 유료 실행 전에 DB에서 한 owner만 확정한다.
         String owner = UUID.randomUUID().toString();
@@ -45,6 +50,7 @@ public class NovelTocStore {
                             System.currentTimeMillis(), System.currentTimeMillis()));
             return new Claim(key, owner, null);
         } catch (DuplicateKeyException existing) {
+            // 키를 선점하지 못한 경우 기존 행을 잠가 확정된 결과인지 진행 중인지 일관되게 구분한다.
             return transaction.execute(status -> {
                 var rows =
                         jdbc.query("SELECT state,result_json FROM novel_toc_translation WHERE cache_key=? FOR UPDATE",
@@ -63,8 +69,15 @@ public class NovelTocStore {
         }
     }
 
+    /**
+     * 현재 실행이 소유한 목차 요청을 검증된 결과로 완료한다.
+     * @param claim 작업 시작 시 발급받은 목차 키와 소유권
+     * @param result 동일한 요청의 제목 생성 또는 교정 결과
+     * @throws NovelProblem 소유권이 만료됐고 일치하는 완료 결과도 없을 때
+     */
     public void complete(Claim claim, Map<String, String> result) {
         transaction.executeWithoutResult(status -> {
+            // 현재 소유자가 실행 중인 행만 갱신한다. 동일 결과의 저장 재확인은 다음 단계에서 판정한다.
             int saved = jdbc.update(
                     "UPDATE novel_toc_translation SET state='READY',result_json=?,owner=NULL,updated_at=? WHERE cache_key=? AND owner=? AND state='RUNNING'",
                     encode(result), System.currentTimeMillis(), claim.key(), claim.owner());

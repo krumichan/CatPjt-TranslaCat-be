@@ -13,11 +13,16 @@ public record AccountBookMonthlyGoalResponseDto(Long id, Long accountBookId, Int
         @JsonSerialize(using = DecimalStringSerializer.class) BigDecimal expenseAmount,
         @JsonSerialize(using = DecimalStringSerializer.class) BigDecimal remainingAmount, Integer usageRate,
         Boolean exceeded) {
+    /**
+     * 목표 행이 없는 월도 지출과 함께 공개 DTO로 만든다.
+     * 목표가 없으면 ID와 목표금액은 null이며 남은 금액·사용률·초과 여부는 기본값을 사용한다.
+     */
     public static AccountBookMonthlyGoalResponseDto of(Long accountBookId, Integer year, Integer month,
             AccountBookMonthlyGoal monthlyGoal, BigDecimal expenseAmount) {
         BigDecimal normalizedExpenseAmount = normalize(expenseAmount);
         BigDecimal goalAmount = monthlyGoal == null ? null : normalize(monthlyGoal.getGoalAmount());
 
+        // 지출 누락을 먼저 정규화하되 목표 부재는 남겨 화면이 미설정 월과 0원 목표를 구별할 수 있게 한다.
         return new AccountBookMonthlyGoalResponseDto(monthlyGoal == null ? null : monthlyGoal.getId(), accountBookId,
                 year, month, goalAmount, normalizedExpenseAmount,
                 calculateRemainingAmount(goalAmount, normalizedExpenseAmount),

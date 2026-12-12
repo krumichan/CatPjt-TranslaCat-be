@@ -26,6 +26,10 @@ final class ChatGatewayBodySubscriber implements HttpResponse.BodySubscriber<byt
         subscription.request(1);
     }
 
+    /**
+     * 응답 조각을 순서대로 소비한다. 전체 크기 제한에 도달하기 전에 남은 용량을 확인한다.
+     * @param buffers HTTP 클라이언트가 하나의 전달 단위로 넘긴 본문 버퍼
+     */
     @Override
     public void onNext(List<ByteBuffer> buffers) {
         // 응답 전체를 받은 뒤에만 상태/본문을 공개한다. 크기 초과 응답을 부분 성공으로 보내지 않는다.
@@ -39,6 +43,8 @@ final class ChatGatewayBodySubscriber implements HttpResponse.BodySubscriber<byt
             buffer.get(bytes);
             body.writeBytes(bytes);
         }
+
+        // 전달받은 버퍼를 모두 소비한 다음에만 다음 묶음을 요청한다.
         subscription.request(1);
     }
 

@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class WritingPreparationContractTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    // 다른 케이스가 독립적으로 수정할 수 있는 새 성공 객체를 반환한다. 자동 검사만 통과한 공개 후보를 담는다.
     static ObjectNode success() {
         var value = JSON.createObjectNode()
                             .put("requestKey", "prep-1")
@@ -33,6 +34,8 @@ class WritingPreparationContractTest {
                             .put("repairMode", "CORE_REPLACEMENT")
                             .put("canRepair", true)
                             .putNull("repairBlockedReason");
+
+        // 최상위 요청 문맥을 만든 뒤 자동 검사 결과를 구성한다. 사람이나 의미 검수는 미실행 상태로 고정한다.
         value.putObject("quality")
                 .put("contractStatus", "PASSED")
                 .put("semanticStatus", "NOT_REVIEWED")
@@ -41,6 +44,8 @@ class WritingPreparationContractTest {
                 .putArray("reasonCodes")
                 .add("AUTOMATED_CHECK_ONLY")
                 .add("CORE_CONTENT_FIXED");
+
+        // 후보에는 공개 문제 필드만 넣어 상위 요청과 직접 대조할 수 있게 한다.
         var candidate = value.putObject("candidate")
                                 .put("catalogId", "gen-saved-id")
                                 .put("contentHash", "a".repeat(64))
@@ -55,11 +60,14 @@ class WritingPreparationContractTest {
         return value;
     }
 
+    // 성공 픽스처를 진행 또는 실행 불확실 상태로 바꾼 새 객체를 반환한다. 미완료 상태에서는 공개 후보가 없다.
     private ObjectNode state(String status) {
         var value = success();
         value.put("status", status).putNull("candidate");
         value.put("canRepair", false).put("repairBlockedReason", "NOT_FINISHED");
         ((ObjectNode) value.path("quality")).put("contractStatus", "PENDING");
+
+        // 먼저 미완료 공통 필드를 설정한 다음 작업 진행 상태가 불확실할 때만 조정 필요 표시를 추가한다.
         if (!"GENERATED".equals(status)) {
             value.putNull("provider").putNull("model").put("requiresReconciliation", true);
             ((ObjectNode) value.path("quality")).withArray("reasonCodes").add("EXECUTION_UNCERTAIN");
@@ -69,6 +77,7 @@ class WritingPreparationContractTest {
         return value;
     }
 
+    // 번역·가이드·자유 작문을 각각 검증해 구조 통과가 의미 검수 완료로 바뀌지 않는지 확인한다.
     @Test
     void acceptsThreeTypesWithoutTreatingStructureAsSemanticApproval() {
         // 준비: 각 유형의 공개 문제와 동일한 의미 검수 미실행 상태.
@@ -95,6 +104,7 @@ class WritingPreparationContractTest {
         }
     }
 
+    // 저장된 콘텐츠 검증 실패와 제공자 장애는 수정 가능 여부와 품질 사유가 각각 달라야 한다.
     @Test
     void distinguishesSavedContentFailureFromProviderFailure() {
         // 준비: 콘텐츠는 저장되었지만 검증에서 거절된 경우.
@@ -107,6 +117,8 @@ class WritingPreparationContractTest {
 
         // 실행·검증: 저장 콘텐츠만 명시적으로 수정할 수 있다.
         assertSame(value, WritingPreparationContract.response(value));
+
+        // 저장 내용의 검사 실패가 통과한 뒤 제공자 오류로 전환해 수리 불가와 사유가 함께 바뀌는지 확인한다.
         value.put("failureCode", "MODEL_UNAVAILABLE")
                 .putNull("provider")
                 .putNull("model")
@@ -116,6 +128,7 @@ class WritingPreparationContractTest {
         assertSame(value, WritingPreparationContract.response(value));
     }
 
+    // 코어 대체 후보의 주제가 달라도 원래 요청 키와 작성자 메모를 유지하고 연속 수정은 거부해야 한다.
     @Test
     void preservesOriginalTopicAndOwnerNoteWhenCoreReplacementUsesAnotherTopic() {
         // 준비: 원본은 같은 요청 주제이고 실제 대체 문항은 다른 의미 주제다.
@@ -132,6 +145,7 @@ class WritingPreparationContractTest {
         rejected(value);
     }
 
+    // 이전 정책의 코어 소진은 허용하고 같은 응답을 공개 승인 상태로 바꾸면 거부하는지 확인한다.
     @Test
     void acceptsExhaustionAndPriorPolicyWithoutPromotingDrafts() {
         // 준비: 과거 저장 정책은 유지하며 유한 코어 소진을 표시한다.
@@ -146,6 +160,7 @@ class WritingPreparationContractTest {
         rejected(value);
     }
 
+    // 유효한 응답에서 필수 필드를 하나씩 제거해 nullable인 필드도 키는 필수인지 검증한다.
     @Test
     void rejectsEveryMissingRequiredField() {
         // 준비: nullable도 필드 자체가 사라지면 계약 누락이다.
@@ -153,7 +168,7 @@ class WritingPreparationContractTest {
         List<String> keys = new java.util.ArrayList<>();
         original.fieldNames().forEachRemaining(keys::add);
 
-        // 실행·검증
+        // 매번 정상 입력을 복사해 다른 누락과 섞이지 않도록 한 필드만 제거한다.
         for (String key : keys) {
             var value = original.deepCopy();
             value.remove(key);
@@ -161,6 +176,7 @@ class WritingPreparationContractTest {
         }
     }
 
+    // 비공개 답안과 공식 평가 필드를 응답·품질·후보 객체에 각각 하나씩 넣어 모두 거부되는지 확인한다.
     @Test
     void rejectsHiddenAnswersExamplesAndOfficialMetricsAtEveryObjectBoundary() {
         // 준비: 준비 결과에는 비공개 정답·평가 필드가 없어야 한다.
@@ -177,9 +193,10 @@ class WritingPreparationContractTest {
         }
     }
 
+    // 문자열 숫자, 빈 선택 값, 잘못된 키 등 형 변환으로 통과할 수 있는 응답이 거부되는지 확인한다.
     @Test
     void rejectsCoercedTypesAndInvalidNullableValues() {
-        // 준비
+        // 하나씩 적용할 변이 목록을 만든다. 빈 값과 타입을 바꾼 값이 빈 입력이나 정상 값으로 처리되지 않아야 한다.
         List<Consumer<ObjectNode>> mutations = List.of(value
                 -> value.put("targetBand", "2"),
                 value
@@ -212,9 +229,10 @@ class WritingPreparationContractTest {
         }
     }
 
+    // 성공 응답과 후보의 식별자가 다르거나 공개 문제 요소의 구조가 틀리면 거부하는지 확인한다.
     @Test
     void rejectsCandidateMismatchAndMalformedVisibleContent() {
-        // 준비
+        // 상위 응답을 유지하고 후보의 속성만 바꿀 수 있도록 준비한다.
         List<Consumer<ObjectNode>> mutations = List.of(item
                 -> item.put("catalogId", "other"),
                 item
@@ -241,9 +259,10 @@ class WritingPreparationContractTest {
         }
     }
 
+    // 자동 검사 결과에 공개 승인이나 임의의 판정 근거를 주장하는 응답이 거부되는지 확인한다.
     @Test
     void rejectsSemanticPromotionAndForgedOrDuplicateReasonCodes() {
-        // 준비
+        // 의미 판정, 공개 여부, 사유를 한 번에 하나씩 바꿔 자동 검사에서 허용하는 범위를 확인한다.
         List<Consumer<ObjectNode>> mutations = List.of(quality
                 -> quality.put("contractStatus", "PENDING"),
                 quality
@@ -268,9 +287,10 @@ class WritingPreparationContractTest {
         }
     }
 
+    // 실행 상태와 복구·수리 조건이 모순되는 응답이 거부되는지 확인한다.
     @Test
     void rejectsContradictoryStatusRepairAndReconciliation() {
-        // 준비
+        // 정상 성공 픽스처에 상태와 맞지 않는 복구·수리 설정을 하나씩 적용한다.
         List<Consumer<ObjectNode>> mutations = List.of(value
                 -> value.put("requiresReconciliation", true),
                 value
@@ -295,10 +315,13 @@ class WritingPreparationContractTest {
             mutation.accept(value);
             rejected(value);
         }
+
+        // 성공 상태의 모순을 모두 확인한 뒤 실행이 불확실한 작업도 곧바로 수리할 수 없는지 별도로 대조한다.
         var uncertain = state("UNCERTAIN").put("canRepair", true).putNull("repairBlockedReason");
         rejected(uncertain);
     }
 
+    // 준비 응답이 다른 키나 변경된 작성자 메모를 반환하면 계약 오류를 내는지 확인한다.
     @Test
     void rejectsSuccessResponseForAnotherRequestOrChangedOwnerNote() {
         // 준비
@@ -314,6 +337,8 @@ class WritingPreparationContractTest {
         request.put("requestKey", "prep-other");
         assertThrows(LanguageLearningServiceException.class,
                 () -> WritingPreparationContract.matchesRequest(value, request));
+
+        // 요청 키를 정상 값으로 복구한 뒤 메모만 달리해 호출이 정확한 수정 요청을 확인하는지 검사한다.
         request.put("requestKey", "prep-1").put("repairOfRequestKey", "original").put("repairNotes", "saved note");
         value.put("repairOfRequestKey", "original").put("repairNotes", "changed note");
         assertThrows(LanguageLearningServiceException.class,

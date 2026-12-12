@@ -27,9 +27,17 @@ public record NovelCatalogRequest(String kind, String period, String genreId, St
             token(idempotencyKey);
         }
     }
+    /**
+     * 카탈로그에 허용된 플랫폼 값을 내부 조회에서 사용하는 별칭으로 정규화한다.
+     * @param value 공개 요청의 플랫폼 이름
+     * @return 카쿠요무 또는 소설가가 되자의 내부 키
+     * @throws NovelGatewayException 지원하지 않는 값이 입력되면 400
+     */
     public static String platform(String value) {
         if ("kakuyomu".equals(value))
             return "kakuyomu";
+
+        // 소설가가 되자의 두 공개 표기를 기존 내부 키로 모으고, 다른 플랫폼은 여기서 차단한다.
         if (!("syosetu".equals(value) || "syosyetu".equals(value)))
             invalid();
         return "syosyetu";

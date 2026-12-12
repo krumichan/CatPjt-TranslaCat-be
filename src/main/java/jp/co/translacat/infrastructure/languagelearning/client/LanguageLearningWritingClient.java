@@ -49,10 +49,16 @@ public class LanguageLearningWritingClient {
         return post(userId, "/sets", Map.of("writingType", writingType.name()), DailyWritingSetResponseDto.class);
     }
 
+    /**
+     * 인증된 사용자의 일일 작문 리포트를 조회한다. 기간은 시작일과 종료일을 함께 주거나 둘 다 생략한다.
+     * 한쪽 날짜만 있으면 원격 요청 전에 잘못된 입력으로 처리한다.
+     */
     public WritingReportSnapshot report(Long userId, LocalDate from, LocalDate to) {
         if ((from == null) != (to == null))
             throw new IllegalArgumentException("조회 시작일과 종료일을 함께 지정해 주세요.");
         String query = from == null ? "" : "?from=" + from + "&to=" + to;
+
+        // 기간 입력을 확정한 뒤 GET만 실행해 세트 생성이나 평가에 영향을 주지 않는다.
         return get(userId, "/report" + query, WritingReportSnapshot.class);
     }
 
@@ -162,7 +168,10 @@ public class LanguageLearningWritingClient {
     public JsonNode writingPlanDelete(Long userId, Long setId, JsonNode request) {
         String publicId = String.valueOf(learningId(setId));
         JsonNode result = postAt(CURATED_ROOT, userId, "/plans/" + publicId + "/delete", request, JsonNode.class);
-        if (result == null || !result.path("deleted").isBoolean() || !result.path("deleted").booleanValue()
+
+        // 원격 처리 결과가 성공이고 같은 세트 ID인지 확인한 경우에만 삭제 성공을 반환한다.
+        if (result == null
+                || !result.path("deleted").isBoolean() || !result.path("deleted").booleanValue()
                 || !publicId.equals(result.path("dailySetId").asText()))
             throw contractFailure();
         return result;
@@ -186,12 +195,17 @@ public class LanguageLearningWritingClient {
         return WritingPreparationContract.matchesRequest(result, request);
     }
 
-    /** 조회에는 복구 POST나 모델 재실행을 추가하지 않는다. */
+    /**
+     * 사용자가 제출한 작문 준비 요청의 상태를 요청 키로 읽는다.
+     * 올바른 요청 키와 일치하는 응답만 반환한다. 모델을 다시 실행하지 않는다.
+     */
     public JsonNode writingPreparationGet(Long userId, String requestKey) {
         if (requestKey == null || !requestKey.matches("[a-zA-Z0-9._-]{1,80}"))
             throw new IllegalArgumentException("올바른 Writing 준비 식별자가 필요합니다.");
         JsonNode result = WritingPreparationContract.response(
                 getAt(CURATED_ROOT, userId, "/preparations/" + requestKey, JsonNode.class));
+
+        // 응답 구조를 검증한 다음 요청 키를 대조해 다른 작업의 상태를 반환하지 않도록 한다.
         if (!requestKey.equals(result.path("requestKey").textValue()))
             throw contractFailure();
         return result;
@@ -215,6 +229,7 @@ public class LanguageLearningWritingClient {
         return read(http.get().uri(root + path).header(HttpHeaders.AUTHORIZATION, token(userId)), type);
     }
 
+    // 일일 또는 큐레이션 쓰기 경로에 사용자 인증을 붙여 JSON을 전송한다. 본문 직렬화에 실패하면 요청을 시작하지 않는다.
     private <T> T postAt(String root, Long userId, String path, Object value, Class<T> type) {
         // BE는 선택한 모드와 답변만 직렬화하고 학습 문맥은 LL이 준비한다.
         byte[] body;
@@ -223,6 +238,8 @@ public class LanguageLearningWritingClient {
         } catch (JsonProcessingException failure) {
             throw contractFailure();
         }
+
+        // 전송 바이트가 준비된 후에만 해당 사용자로 POST를 전송하고 공통 응답 검사를 적용한다.
         return read(http.post()
                             .uri(root + path)
                             .header(HttpHeaders.AUTHORIZATION, token(userId))
@@ -231,12 +248,15 @@ public class LanguageLearningWritingClient {
                 type);
     }
 
+    // 작성 요청을 한 번 실행한다. Void는 성공 상태만 필요하고, 다른 타입은 크기와 구조를 확인한 본문을 반환한다.
     private <T> T read(RestClient.RequestHeadersSpec<?> request, Class<T> type) {
         try {
             return request.exchange((sent, response) -> {
+                // 성공 본문을 읽기 전에 HTTP 오류를 처리한다. Void 응답은 여기서 성공 상태만 확인한다.
                 checkError(response.getStatusCode().value(), response.getBody());
                 if (type == Void.class)
                     return null;
+                // 값이 필요한 응답만 한도까지 읽고, JSON 변환 전에 빈 본문과 초과 본문을 거부한다.
                 byte[] bytes = response.getBody().readNBytes(MAX_BODY + 1);
                 if (bytes.length == 0 || bytes.length > MAX_BODY)
                     throw contractFailure();
@@ -256,9 +276,11 @@ public class LanguageLearningWritingClient {
         }
     }
 
+    // 실패 상태의 오류 본문만 읽어 서비스 예외를 던진다. 성공이면 호출자가 같은 스트림을 읽을 수 있도록 보존한다.
     private void checkError(int status, java.io.InputStream body) throws IOException {
         if (status >= 200 && status < 300)
             return;
+        // 오류 본문은 최대 크기를 넘지 않을 때만 파싱해 원격 오류 코드와 문구를 유지한다.
         byte[] bytes = body.readNBytes(65537);
         InternalApiErrorDto error = null;
         if (bytes.length <= 65536)
@@ -267,6 +289,8 @@ public class LanguageLearningWritingClient {
             } catch (IOException ignored) {
                 // 잘못된 오류 본문은 고정 계약 오류로만 처리한다.
             }
+
+        // 지원하는 4xx·5xx 상태만 유지하고 나머지 실패 상태를 게이트웨이 오류로 매핑한다.
         HttpStatus resolved = HttpStatus.resolve(status);
         if (resolved == null || status < 400)
             resolved = HttpStatus.BAD_GATEWAY;

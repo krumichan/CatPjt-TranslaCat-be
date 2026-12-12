@@ -70,6 +70,7 @@ public final class CatalogModels {
     public record Snapshot(String snapshotId, long eventSequence, String state, int total, int ready, int failed,
             Map<String, Object> pageInfo, Selector selector, List<Item> items, String traceId, long sourceFetchMs) {}
 
+    // 선택 필드의 null을 빈 문자열로 통일하고 최대 길이를 넘는 값은 카탈로그 입력 오류로 처리한다.
     private static String bounded(String value, int max) {
         if (value == null)
             return "";

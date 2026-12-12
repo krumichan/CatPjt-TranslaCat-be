@@ -13,18 +13,23 @@ import java.util.UUID;
 final class DeletionTokens {
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    // 저장용 해시와 별개로 호출자에게 한 번 전달할 URL 안전 증명 원문을 생성한다.
     static String issue() {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
+    // 정규 Base64 URL 형식의 32바이트 증명만 입력 원문으로 돌려준다. 형식이 다르면 동일한 삭제 입력 오류를 던진다.
     static String secret(String value) {
         if (value == null || !value.matches("[A-Za-z0-9_-]{43}"))
             throw invalid();
+
+        // 알파벳과 길이를 확인한 뒤 디코딩·재인코딩을 대조해 비정규 표기가 같은 증명으로 처리되지 않게 한다.
         try {
             byte[] decoded = Base64.getUrlDecoder().decode(value);
-            if (decoded.length != 32 || !Base64.getUrlEncoder().withoutPadding().encodeToString(decoded).equals(value))
+            if (decoded.length != 32
+                    || !Base64.getUrlEncoder().withoutPadding().encodeToString(decoded).equals(value))
                 throw invalid();
         } catch (IllegalArgumentException ignored) {
             throw invalid();
@@ -45,6 +50,7 @@ final class DeletionTokens {
     static String hash(String value) {
         if (value == null)
             throw invalid();
+
         try {
             return HexFormat.of().formatHex(
                     MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));

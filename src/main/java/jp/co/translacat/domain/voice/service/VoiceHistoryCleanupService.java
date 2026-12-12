@@ -18,9 +18,13 @@ public class VoiceHistoryCleanupService {
     private final VoiceSessionCommandService sessionCommandService;
     private final VoiceConnectionRegistry connectionRegistry;
 
+    /**
+     * 만료 검토 대상 Voice 세션의 상태와 저장 정책을 정리한다. DB 정리가 실패해도 해당 세션의 중계 소켓은 닫는다.
+     */
     public void cleanupStaleSessions() {
         List<StaleSession> staleSessions = staleSessionQueryService.findStale();
 
+        // 먼저 후보 목록을 얻고 각 세션의 활성 여부를 정리 트랜잭션에서 다시 확인한다.
         for (StaleSession session : staleSessions) {
             // Stale 상태와 미보관 삭제를 확정한 다음 소켓을 강제 종료한다.
             // 오래 멈춘 채널에는 다시 graceful drain을 기다릴 필요가 없다.

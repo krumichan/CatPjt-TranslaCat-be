@@ -45,6 +45,7 @@ class SpendingAnalysisJobServiceTest {
         when(transactions.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
     }
 
+    // 분석을 요청한 일반 멤버는 취소할 수 없고 현재 가계부 소유자는 같은 작업을 취소할 수 있어야 한다.
     @Test
     void onlyOwnerCanCancelEvenIfMemberRequestedAnalysis() {
         // 준비: 요청자는 7번, 가계부 소유자는 8번이다.
@@ -67,6 +68,7 @@ class SpendingAnalysisJobServiceTest {
         verify(store).cancel(13);
     }
 
+    // 기존 동기 실행과 신규 비동기 접수는 같은 가계부의 활성 슬롯 중복을 거부해야 한다.
     @Test
     void duplicateIsRejectedForBothLegacyAndBackgroundEntryPoints() {
         // 준비: 다른 사용자의 작업이 DB의 가계부 슬롯을 점유하고 있다.
@@ -83,6 +85,7 @@ class SpendingAnalysisJobServiceTest {
         verifyNoInteractions(analysis, history, notifications);
     }
 
+    // 취소가 완료보다 먼저면 이력과 알림을 남기지 않고, 유효하게 완료되면 이력을 저장해 요청자에게 한 번 알리는지 확인한다.
     @Test
     void completionSavesAndNotifiesRequesterOnceButLateCanceledOutputIsDiscarded() {
         // 준비: 워커가 작업을 가져와 응답을 받았다.
@@ -92,6 +95,8 @@ class SpendingAnalysisJobServiceTest {
         var result = mock(Response.class);
         when(result.analysisId()).thenReturn("result-id");
         when(analysis.generate(eq(1L), eq(7L), eq(request), eq(false), any())).thenReturn(result);
+
+        // 같은 생성 결과로 취소가 이기는 조건과 완료가 이기는 조건을 순서대로 재현한다.
         when(store.complete(eq(13L), eq("result-id"), any())).thenReturn(false, true);
 
         // 실행 / 검증: 취소가 먼저 반영되면 저장이나 알림이 없다.

@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SettingsCutoverArchitectureTest {
     private final Path root = Path.of("src/main/java/jp/co/translacat");
 
+    // 기존 설정 서비스·저장소 이름과 JPA 테이블 매핑이 제품 Java에 남지 않았는지 확인한다.
     @Test
     void legacySettingsImplementationsAndMappingsAreGone() throws Exception {
         var forbidden = List.of("LanguageLearningUserSettingQueryService", "LanguageLearningAdminSettingQueryService",
@@ -22,6 +23,8 @@ class SettingsCutoverArchitectureTest {
                 "LanguageLearningAdminSettingRepository", "LanguageLearningUserSettingCommandService",
                 "LanguageLearningAdminSettingCommandService", "LanguageLearningAdminSettingAuditRepository",
                 "ListeningPolicySettingRepository");
+
+        // 제거 목록을 확정한 뒤 모든 제품 Java를 확인한다. 소스 참조와 별도로 매핑 문자열도 남아 있을 수 있다.
         try (var paths = Files.walk(root)) {
             for (Path path : paths.filter(p -> p.toString().endsWith(".java")).toList()) {
                 String text = Files.readString(path);
@@ -35,6 +38,7 @@ class SettingsCutoverArchitectureTest {
         }
     }
 
+    // 설정 스냅샷 모델이 JPA·Spring 또는 이전 기본값 팩터리에 의존하지 않는지 검사한다.
     @Test
     void snapshotModelsHaveNoJpaOrSpringDependency() throws Exception {
         var folders = List.of(root.resolve("domain/languagelearning/setting/model"),
@@ -52,11 +56,14 @@ class SettingsCutoverArchitectureTest {
         }
     }
 
+    // 사용자·관리자 설정 공개 경로와 관리자 역할 검사, 실제 주체 ID 전달이 유지되는지 확인한다.
     @Test
     void externalSettingsPathsAndAdminAuthorizationRemainUnchanged() throws Exception {
         var controllers = root.resolve("domain/languagelearning/setting/controller");
         assertTrue(Files.readString(controllers.resolve("LanguageLearningSettingController.java"))
                         .contains("/api/v1/language-learning/settings"));
+
+        // 사용자 공개 경로를 확인한 뒤 관리자 경로는 인가 선언과 주체 ID 위임을 추가로 검사한다.
         var admin = Files.readString(controllers.resolve("AdminLanguageLearningSettingController.java"));
         assertTrue(admin.contains("/api/v1/admin/language-learning/settings"));
         assertTrue(admin.contains("@PreAuthorize(\"hasRole('ADMIN')\")"));

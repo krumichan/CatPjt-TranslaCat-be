@@ -21,6 +21,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class RefreshTokenPersistenceTest {
+    // 255자를 넘긴 합성 갱신 토큰을 저장하고 새 DB 조회에서 얻은 문자열이 JWT 검증을 통과하는지 확인한다.
     @Test
     void signedRefreshTokenLongerThanDefaultColumnSurvivesPersistence() {
         // 준비: 실제 JWT 발급기로 정상적인 사용자 claim과 서명을 포함한 토큰을 생성한다.
@@ -58,6 +59,7 @@ class RefreshTokenPersistenceTest {
                     "jdbc:h2:mem:refresh_token_length;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         }
 
+        // 구형 refresh 엔티티 하나의 컬럼을 검증할 독립 JPA 팩토리를 구성한다.
         @Bean
         LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource dataSource) {
             var factory = new LocalContainerEntityManagerFactoryBean();

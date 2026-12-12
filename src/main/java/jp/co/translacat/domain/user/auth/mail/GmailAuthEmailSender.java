@@ -31,12 +31,20 @@ public class GmailAuthEmailSender implements AuthEmailSender {
         this.appPassword = appPassword;
     }
 
+    /**
+     * 이메일 인증에 필요한 활성화 값, 발신 계정과 SMTP 빈을 확인한다.
+     * @return 설정값과 발신 주소가 유효해 전송을 시도할 수 있으면 true
+     */
     @Override
     public boolean isConfigured() {
-        if (!enabled || username == null || appPassword == null || appPassword.isBlank()
+        if (!enabled
+                || username == null
+                || appPassword == null
+                || appPassword.isBlank()
                 || mailSender.getIfAvailable() == null) {
             return false;
         }
+
         try {
             AuthInputs.normalizeEmail(username);
             return true;
@@ -45,6 +53,13 @@ public class GmailAuthEmailSender implements AuthEmailSender {
         }
     }
 
+    /**
+     * 발신 설정을 확인하고 인증 코드와 유효 시간을 담은 텍스트 메일 한 통을 발송한다.
+     * @param email 정상적인 수신 이메일 주소
+     * @param code 발송 서비스가 생성한 인증 코드 원문
+     * @param validityMinutes 메일 본문에 안내할 유효 시간(분)
+     * @throws AuthException 메일을 사용할 수 없거나 전송이 실패한 경우
+     */
     @Override
     public void sendVerificationCode(String email, String code, int validityMinutes) {
         // 환경 설정이 없는 상태에서 인증 번호를 발급하거나 성공으로 응답하지 않는다.
@@ -64,6 +79,8 @@ public class GmailAuthEmailSender implements AuthEmailSender {
             helper.setText("TranslaCat 인증 코드 / 認証コード: " + code + "\n\n" + validityMinutes
                     + "분 이내에 입력해주세요. / " + validityMinutes + "分以内に入力してください。"
                     + "\n요청하지 않았다면 이 메일을 무시해주세요. / 心当たりがない場合は、このメールを破棄してください。");
+
+            // 발신·수신 주소와 본문이 설정된 메일만 SMTP로 보낸다. 실패 상세는 공개 오류에서 제거한다.
             transport.send(message);
         } catch (MailException | MessagingException | UnsupportedEncodingException failure) {
             // SMTP 예외에는 계정 정보가 포함될 수 있으므로 공개 오류로만 변환한다.

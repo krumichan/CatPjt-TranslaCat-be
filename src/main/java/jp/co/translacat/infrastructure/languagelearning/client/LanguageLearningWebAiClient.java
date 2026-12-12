@@ -173,9 +173,11 @@ public class LanguageLearningWebAiClient {
         exchange(request, true, null);
     }
 
+    // 이미 만들어진 Web AI 요청을 한 번 전송하고 성공 객체 또는 빈 성공을 돌려준다. 원격 오류는 공개 오류 변환에 전달한다.
     private JsonNode exchange(RestClient.RequestHeadersSpec<?> request, boolean empty, String arrayField) {
         try {
             return request.exchange((sent, response) -> {
+                // 응답 상태로 본문 한도를 먼저 결정한다. 초과한 본문은 오류 메시지나 성공 객체로 읽지 않는다.
                 int status = response.getStatusCode().value();
                 int limit = status >= 400 ? 65_536 : RESPONSE_LIMIT;
                 byte[] bytes = response.getBody().readNBytes(limit + 1);
@@ -190,19 +192,23 @@ public class LanguageLearningWebAiClient {
                 if (status < 200 || status >= 300) {
                     throw contractFailure();
                 }
+
+                // 쓰기 경로가 빈 응답을 요구하면 204 또는 빈 본문인지부터 확인하고 JSON 파싱을 건너뛴다.
                 if (empty) {
                     if (status != 204 && bytes.length > 0) {
                         throw contractFailure();
                     }
                     return null;
                 }
+                // 내용을 반환하는 경로의 성공 응답은 객체를 요구한다. 목록은 사용하는 필드가 실제 배열인지도 검사한다.
                 JsonNode value;
                 try {
                     value = json.readTree(bytes);
                 } catch (IOException invalid) {
                     throw contractFailure();
                 }
-                if (value == null || !value.isObject() || (arrayField != null && !value.path(arrayField).isArray())) {
+                if (value == null || !value.isObject()
+                        || (arrayField != null && !value.path(arrayField).isArray())) {
                     throw contractFailure();
                 }
                 return value;
@@ -213,12 +219,14 @@ public class LanguageLearningWebAiClient {
         }
     }
 
+    // HTTP 오류의 JSON 코드와 문구를 서비스 예외로 만든다. 응답이 오류 객체 계약과 맞지 않으면 계약 오류를 반환한다.
     private LanguageLearningServiceException remoteFailure(int status, byte[] bytes) {
         try {
             JsonNode error = json.readTree(bytes);
             if (error == null || !error.path("code").isTextual() || !error.path("message").isTextual()) {
                 return contractFailure();
             }
+            // 코드와 문구가 유효한 경우에만 전달한다. 매핑할 수 없는 원격 상태는 502로 제공한다.
             HttpStatus resolved = HttpStatus.resolve(status);
             return new LanguageLearningServiceException(resolved == null ? HttpStatus.BAD_GATEWAY : resolved,
                     error.path("code").asText(), error.path("message").asText());

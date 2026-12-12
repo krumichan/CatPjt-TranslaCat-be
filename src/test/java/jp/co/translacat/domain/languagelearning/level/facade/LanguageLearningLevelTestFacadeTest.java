@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
 class LanguageLearningLevelTestFacadeTest {
+    // 이전 일본어 세션의 최종 답안은 현재 영어 기준점이 없어도 LL의 완료 결과를 반환해야 한다.
     @Test
     void completedOldLanguageAnswerDoesNotRequireTheNewLanguageBaseline() {
         // 준비: LL은 이전 일본어 세션의 완료를 확정했고 현재 영어 기준점은 아직 없다.
@@ -45,18 +46,24 @@ class LanguageLearningLevelTestFacadeTest {
         assertNull(b.synchronize(123L));
     }
 
+    // 완료 전 답안 제출은 새 성장 기준점이나 기존 프로필 동기화를 시작하지 않아야 한다.
     @Test
     void nonFinalAnswerDoesNotApplyProfile() {
         var g = mock(LevelTestGateway.class);
         var b = mock(LevelTestBaselineBridge.class);
         var f = new LanguageLearningLevelTestFacade(g, b);
+
+        // 완료 전 응답을 반환하도록 고정해 현재 기준점이 필요한 상태로 바뀌지 않게 한다.
         var request = new LevelAnswerRequestDto("A", List.of(), null, "key");
         when(g.submit(123L, 1L, 1L, request))
                 .thenReturn(new LevelAnswerResultResponseDto(1L, 1L, 2, true, 100, null, false, null));
+
+        // 기존 답안 호출이 끝난 뒤 기준점 동기화가 시작되지 않았는지 검증한다.
         f.submit(123L, 1L, 1L, request);
         verifyNoInteractions(b);
     }
 
+    // 상태 조회가 새 언어를 승격한 뒤 기준점을 읽고 이전 언어의 상태를 가져오지 않는지 확인한다.
     @Test
     void firstStatusReadPromotesLanguageBeforeReadingTheCurrentBaseline() {
         // 준비: LL 상태 조회가 예약된 영어를 적용하며 이전 일본어 ACTIVE 상태를 사용할 수 없게 한다.
@@ -82,6 +89,7 @@ class LanguageLearningLevelTestFacadeTest {
         ordered.verify(baseline).synchronize(123L);
     }
 
+    // 이전 언어의 완료 세션 ID로 결과를 읽는 동안 현재 영어는 레벨 테스트 필요 상태를 유지해야 한다.
     @Test
     void explicitOldLanguageResultRemainsReadableWhileCurrentEnglishStillRequiresInitialTest() {
         // 준비: LL의 기존 결과 endpoint는 요청 사용자의 COMPLETED 세션만 반환한다.
@@ -109,6 +117,7 @@ class LanguageLearningLevelTestFacadeTest {
         verifyNoMoreInteractions(growth);
     }
 
+    // 재평가와 녹음 제출은 해당 세션의 LL 완료 응답을 유지하고 현재 언어의 성장 상태를 읽지 않아야 한다.
     @Test
     void completedRetryAndAudioUseTheOwnedSessionCompletionWithoutReadingCurrentGrowth() {
         // 준비: 두 완료 경로도 언어쌍을 가진 원본 세션은 LL이 소유한다.
@@ -127,10 +136,11 @@ class LanguageLearningLevelTestFacadeTest {
         assertSame(retry, facade.retryEvaluation(123L, 1L, 20L));
         assertSame(audio, facade.submitAudio(123L, 1L, 20L, upload, 1000, "audio-key"));
 
-        // 검증
+        // 두 응답을 확인한 후에도 현재 성장 기준점 연결이 호출되지 않았는지 한 번 더 확인한다.
         verifyNoInteractions(baseline);
     }
 
+    // LL 결과 읽기가 소유권 또는 완료 상태 확인에서 실패하면 같은 실패가 전달되는지 확인한다.
     @Test
     void originalSessionOwnershipOrCompletionFailureIsStillPropagated() {
         // 준비: 현재 성장 자료를 이용해 LL의 소유권/완료 검증 실패를 우회하지 않는다.

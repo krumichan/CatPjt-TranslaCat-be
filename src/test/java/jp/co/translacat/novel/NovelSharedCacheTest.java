@@ -36,6 +36,7 @@ class NovelSharedCacheTest {
     private NovelSharedCache shared;
     private SourceEpisode source;
 
+    // 테스트별 H2에 원문과 작업·공유 캐시 스키마를 준비한다. 저장소와 공유 계층은 같은 DB 트랜잭션 설정을 쓴다.
     @BeforeEach
     void prepare() {
         var dataSource =
@@ -46,10 +47,13 @@ class NovelSharedCacheTest {
         var json = new ObjectMapper();
         store = new NovelStore(jdbc, manager, json);
         shared = new NovelSharedCache(jdbc, new TransactionTemplate(manager), json, store);
+
+        // 공유 캐시를 초기화한 뒤 공통 회차의 개정과 문장 ID를 저장한다.
         source = new SentenceSegmenter().segment(key, "題", List.of("猫。犬。鳥。"), null, null);
         store.saveSource(key, source, System.currentTimeMillis());
     }
 
+    // 완료 번역을 다른 계정의 별도 작업으로 복사할 때 최초 provider 비용·토큰·trace는 복사하지 않으며 반복 조회 순번도 유지되는지 검증한다.
     @Test
     void completedResultIsCopiedToPrivateJobWithoutCopyingCostOrTrace() {
         // 준비: 한 계정의 검증·저장이 완료된 번역을 공통 identity에 둔다.
@@ -76,6 +80,7 @@ class NovelSharedCacheTest {
         assertThat(shared.attach("same-policy", follower, source).eventSequence()).isEqualTo(sequence);
     }
 
+    // 같은 공통 키를 두 계정·저장소 인스턴스가 동시에 선점하면 실행 소유권과 과금 예약이 하나만 생기는지 검증한다.
     @Test
     void concurrentAccountsAndRepositoryInstancesClaimOneProducer() throws Exception {
         // 준비: 같은 DB를 사용하는 두 저장소·계정의 작업을 미리 연결한다.
@@ -106,6 +111,7 @@ class NovelSharedCacheTest {
         }
     }
 
+    // 구독 작업에 확정 문장과 producer 대기 기한이 반영되면서 자체 소유권·과금 없이 상태 순번이 안정적인지 검증한다.
     @Test
     void followerReceivesDurableProgressAndKeepsItsOwnSequence() {
         // 준비: 한 계정만 실행하고 다른 계정은 같은 producer를 기다린다.
@@ -127,6 +133,7 @@ class NovelSharedCacheTest {
         assertThat(store.byCache(follower.cacheKey()).orElseThrow().results()).containsEntry(id(0), "고양이");
     }
 
+    // 구독 작업을 취소한 뒤 producer가 전체 번역을 완료해도 구독 작업의 취소와 저장 결과가 바뀌지 않는지 검증한다.
     @Test
     void cancelledFollowerCannotBeRevivedByProducerCompletion() {
         // 준비: 다른 계정의 실행을 기다리는 자기 작업을 취소한다.
@@ -146,6 +153,7 @@ class NovelSharedCacheTest {
         assertThat(shared.sync(cancelled, source).state()).isEqualTo("CANCELLED");
     }
 
+    // 백그라운드 조회는 취소를 유지하고, 명시 재개만 공용 캐시를 적용하면서 같은 작업의 최초 취소 이력을 남기는지 검증한다.
     @Test
     void explicitResumeUsesReadyCacheWithoutErasingCancellationHistory() {
         // 준비: 취소된 자기 작업과 그 뒤 완료된 다른 계정의 공통 번역이 있다.
@@ -168,6 +176,7 @@ class NovelSharedCacheTest {
         assertThat(store.initialAttemptState(resumed)).isEqualTo("CANCELLED");
     }
 
+    // producer 취소 시 구독 작업은 기존 성공 문장과 누락 오류를 반영한 PARTIAL로 종료하며 자동으로 새 provider를 부르지 않는지 검증한다.
     @Test
     void cancelledProducerEndsFollowerWithoutAutomaticallyClaimingAgain() {
         // 준비: producer의 정상 prefix가 저장된 뒤 두 번째 계정이 대기한다.
@@ -188,6 +197,7 @@ class NovelSharedCacheTest {
         assertThat(shared.completed("producer-cancel")).isEmpty();
     }
 
+    // 문장 개수가 맞아도 provider 완료 검증이 없으면 구독 작업은 PARTIAL이며 공유 완료 캐시는 비어 있는지 검증한다.
     @Test
     void completeLookingPrefixWithoutProviderVerificationIsNotSharedSuccess() {
         // 준비: 모든 문장은 도착했지만 provider 최종 응답 검증이 실패했다.
@@ -206,6 +216,7 @@ class NovelSharedCacheTest {
         assertThat(shared.completed("unverified")).isEmpty();
     }
 
+    // 공유 입력의 provider 거절은 다른 계정의 전체·부분 재호출도 차단하지만 기존 정상 문장은 보존하는지 검증한다.
     @Test
     void providerRefusalCannotBeBypassedByChangingAccounts() {
         // 준비: 다른 계정의 과거 부분 정상값이 있고 공통 producer는 거절로 끝났다.
@@ -229,6 +240,8 @@ class NovelSharedCacheTest {
                 .allSatisfy((id, error) -> assertThat(error).isEqualTo("PROVIDER_REFUSAL"));
         assertThat(follower.providerCalls()).isZero();
         assertThatThrownBy(() -> store.claim(follower.cacheKey(), true, 60_000)).hasMessage("PROVIDER_REFUSAL");
+
+        // 새 작업의 전체 재시도를 검사한 뒤 정상 prefix가 있는 과거 작업의 선택 복구에도 같은 거절을 적용한다.
         var prior = shared.attach("refusal", store.byCache(legacy.cacheKey()).orElseThrow(), source);
         assertThat(prior.state()).isEqualTo("PARTIAL");
         assertThat(prior.results()).containsEntry(id(0), "기존 정상 번역");
@@ -238,6 +251,7 @@ class NovelSharedCacheTest {
                 .isEqualTo(1);
     }
 
+    // 일치하는 완료본으로 누락 문장을 채울 때 계정의 이전 정상값과 최초 실패·호출 비용은 그대로 남는지 검증한다.
     @Test
     void existingCompatiblePartialCanFillMissingWithoutChangingFirstFailureOrCost() {
         // 준비: 기존 계정의 부분 번역과 다른 계정의 완료본이 정상 문장에서는 일치한다.
@@ -265,6 +279,7 @@ class NovelSharedCacheTest {
                 .contains("TAIL_INTERRUPTED");
     }
 
+    // 이미 과금된 부분 작업이 명시 시작 후 공유 실행의 중간·최종 상태를 계속 받으며 최초 실패와 자기 과금 이력을 보존하는지 검증한다.
     @Test
     void paidPartialExplicitlyJoinsActiveProducerAndKeepsPollingUntilItsTailArrives() {
         // 준비: 기존 유료 부분 번역의 정상 prefix가 있고 공통 producer는 아직 첫 문장 전이다.
@@ -297,6 +312,7 @@ class NovelSharedCacheTest {
         assertThat(store.merge(prior, Map.of(id(1), "늦은 옛 응답"), Map.of(), 0, 0)).isFalse();
     }
 
+    // 과금된 실패 작업을 명시 재개하면 새 예약 없이 다른 실행에 합류하고 최초 FAILED 이력과 별도로 RUNNING 상태를 보고하는지 검증한다.
     @Test
     void paidFailedJobExplicitlyJoinsActiveProducerWithoutAnotherProviderReservation() {
         // 준비: 자기 최초 실행은 유료 호출 후 실패했고 다른 계정의 같은 번역이 진행 중이다.
@@ -321,6 +337,7 @@ class NovelSharedCacheTest {
         assertThat(store.initialAttemptState(updated)).isEqualTo("FAILED");
     }
 
+    // 다른 번역 문자열이 늦게 도착하면 같은 문장의 기존 승인값을 유지하고 충돌 오류를 기록해 공용 실행 대기를 끝내는지 검증한다.
     @Test
     void lateSharedConflictPreservesPaidNormalSentenceAndEndsWaiting() {
         // 준비: 옛 정상 prefix는 보존한 채 아직 비어 있는 공통 stream에 명시 합류한다.
@@ -344,6 +361,7 @@ class NovelSharedCacheTest {
         assertThat(shared.sync(conflicted, source).eventSequence()).isEqualTo(conflicted.eventSequence());
     }
 
+    // 새 계정이 공용 부분 완료의 정상값을 비용 없이 가져온 뒤 빠진 한 문장만 복구해 전체 완료를 만드는지 검증한다.
     @Test
     void newAccountReusesTerminalPartialPrefixAndOnlyRepairsTheMissingSentence() {
         // 준비: 공통 A는 중간 문장만 실패했고 뒤쪽 정상 문장까지 이미 저장됐다.
@@ -374,6 +392,7 @@ class NovelSharedCacheTest {
                 .hasValueSatisfying(job -> assertThat(job.cacheKey()).isEqualTo(completed.cacheKey()));
     }
 
+    // 계정의 원래 실행 lease가 살아 있으면 다른 계정의 공유 실행에 연결해도 기존 저장 권한을 유지하는지 검증한다.
     @Test
     void ownLiveExecutionCannotBeTakenOverByAnotherActiveProducer() {
         // 준비: 구형 실행으로 자기 provider lease가 이미 살아 있고 별도 공통 실행도 있다.
@@ -392,6 +411,7 @@ class NovelSharedCacheTest {
         assertThat(store.byCache(producer.cacheKey()).orElseThrow().owner()).isEqualTo(producer.owner());
     }
 
+    // 계정의 선택 복구 lease가 살아 있으면 다른 계정의 공유 실행으로 소유권이 바뀌지 않으며 복구 결과를 저장할 수 있는지 검증한다.
     @Test
     void ownLiveRepairCannotBeTakenOverByAnotherActiveProducer() {
         // 준비: 자기 선택 복구가 실제 lease를 소유한 상태에서 다른 계정의 A가 시작됐다.
@@ -409,6 +429,7 @@ class NovelSharedCacheTest {
         assertThat(store.byCache(prior.cacheKey()).orElseThrow().results()).containsEntry(id(1), "개");
     }
 
+    // 과거 작업에 존재하지 않는 문장 ID가 있으면 공유 번역이 정상 완료돼도 원래 데이터를 보존하고 자기 작업을 완료로 승격하지 않는지 검증한다.
     @Test
     void malformedOwnResultCannotBePromotedByOtherwiseCompleteProducer() {
         // 준비: 정상적으로 합류한 자기 행에 원문에 없는 ID가 잘못 저장된 상황을 재현한다.
@@ -430,6 +451,7 @@ class NovelSharedCacheTest {
         assertThat(unchanged.providerCalls()).isZero();
     }
 
+    // 공유 완료본과 기존 정상 문장 문자열이 다르면 기존 부분 작업을 그대로 유지하고 다른 번역을 합치지 않는지 검증한다.
     @Test
     void conflictingValidSentenceIsPreservedInsteadOfUsingAnotherCompleteResult() {
         // 준비: 기존 계정의 정상 문장은 다른 완료본과 값이 다르다.
@@ -449,6 +471,7 @@ class NovelSharedCacheTest {
         assertThat(unchanged.results()).containsExactlyEntriesOf(Map.of(id(0), "원래 보존할 번역"));
     }
 
+    // 공백이나 누락된 번역이 들어 있는 성공 표식을 공용 캐시에 발행하려 해도 조회되지 않는지 검증한다.
     @Test
     void incompleteOrBlankPersistedSuccessIsNotPublished() {
         // 준비: 잘못 저장된 성공 표식만 있는 행을 만든다.
@@ -456,13 +479,14 @@ class NovelSharedCacheTest {
         jdbc.update("UPDATE novel_translation_job SET state='SUCCEEDED',result_json=? WHERE cache_key=?",
                 "{\"" + id(0) + "\":\" \"}", bad.cacheKey());
 
-        // 실행: opaque 과거 행을 공통 완료본으로 등록하려고 한다.
+        // 저장 상태 표식과 실제 문장 집합을 함께 확인하도록 레거시 행을 발행 경로에 직접 넘긴다.
         shared.publish("invalid", store.byCache(bad.cacheKey()).orElseThrow(), source);
 
         // 검증: 전체 기대 ID·내용 검증을 통과하지 못하면 재사용되지 않는다.
         assertThat(shared.completed("invalid")).isEmpty();
     }
 
+    // 원본 작업의 실패 문장은 자기 복구에서 처리하고, 다른 계정의 겹치는 복구와 같은 작업의 중복 실행은 허용하지 않는지 검증한다.
     @Test
     void overlappingRepairsAcrossAccountsAreBlockedWhileOriginalHoleRepairStillWorks() {
         // 준비: 원래 A 실행 중 확인된 hole을 같은 job에서 복구한다.
@@ -481,6 +505,8 @@ class NovelSharedCacheTest {
         assertThat(
                 store.claimRepair(owner, source, List.of(id(1)), "repair-owner-duplicate", "trace", 60_000).claimed())
                 .isFalse();
+
+        // 중복이 차단된 뒤 최초 복구 결과와 원본 스트림의 나머지를 순서대로 채워 구독 작업까지 완료한다.
         assertThat(store.mergeRepair(repair.repair(), Map.of(id(1), "개"), Map.of(), 0, 0)).isTrue();
         store.finishRepair(repair.repair(), source);
         store.merge(owner, Map.of(id(2), "새"), Map.of(), 0, 0);
@@ -489,6 +515,7 @@ class NovelSharedCacheTest {
                 .isEqualTo("SUCCEEDED");
     }
 
+    // 최초 실행의 lease가 종료됐어도 유효한 복구 lease를 구독 작업에 전달하고 다른 전체 번역을 차단하는지 검증한다.
     @Test
     void liveRepairPreventsAnotherAccountFromStartingWholeEpisodeAfterOriginalLeaseEnds() {
         // 준비: 최초 A는 종료됐지만 실패 부분을 명시 복구하는 provider는 아직 실행 중이다.
@@ -508,6 +535,7 @@ class NovelSharedCacheTest {
         assertThat(waiting.providerCalls()).isZero();
     }
 
+    // 원본 provider가 아직 스트리밍 중이면 알려진 실패 문장의 복구는 원본 작업에서만 시작할 수 있는지 검증한다.
     @Test
     void followerCannotStartIndependentRepairWhileOriginalProducerIsStillStreaming() {
         // 준비: 공유 A 실행 중 한 문장 실패가 확인됐지만 producer 복구는 아직 시작하지 않았다.
@@ -525,6 +553,7 @@ class NovelSharedCacheTest {
         assertThat(store.byCache(waiting.cacheKey()).orElseThrow().providerCalls()).isZero();
     }
 
+    // 현재 원문 개정과 맞지 않는 완료본은 복사하지 않으며 이미 연결된 작업을 다른 공유 키로 옮길 수 없는지 검증한다.
     @Test
     void sourceChangePreventsCopyAndPrivateJobCannotChangeSharedIdentity() {
         // 준비: 최초 원문에서 완료된 공통 번역과 다른 계정의 대기 작업을 둔다.
@@ -550,9 +579,12 @@ class NovelSharedCacheTest {
         return store.claim(job.cacheKey(), false, 60_000).orElseThrow();
     }
 
+    // 지정 계정에서 유료 호출 한 번 뒤 첫 문장을 갖고 나머지가 실패한 작업을 저장한다. 소유 토큰을 가진 당시 작업을 돌려준다.
     private NovelRepository.Job paidPartial(long actor, String cache, String preserved) {
         var job = create(actor, cache);
         var owner = store.claim(job.cacheKey(), false, 60_000).orElseThrow();
+
+        // 과금부터 기록하고 승인 문장과 누락 오류를 함께 뒀다가 최초 결과를 부분 완료로 확정한다.
         store.reserveCall(owner);
         store.merge(owner, Map.of(id(0), preserved), Map.of(id(1), "TAIL", id(2), "TAIL"), 5, 6);
         store.finish(owner, source, false);
@@ -563,6 +595,7 @@ class NovelSharedCacheTest {
         return source.segments().get(index).id();
     }
 
+    // fixture 문장 순서에 맞춰 세 ID의 정상 번역을 LinkedHashMap으로 만든다.
     private Map<String, String> values() {
         var values = new LinkedHashMap<String, String>();
         values.put(id(0), "고양이");

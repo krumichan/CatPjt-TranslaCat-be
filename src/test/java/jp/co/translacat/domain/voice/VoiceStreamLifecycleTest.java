@@ -53,6 +53,7 @@ class VoiceStreamLifecycleTest {
                 context, publicSocket, policy(25000), error -> { throw new AssertionError(error); });
     }
 
+    // 무음 이벤트가 스트림을 닫지 않고 저장·사용량 처리를 생략하며, 같은 발화 번호의 미리보기는 막는지 확인한다.
     @Test
     void noSpeechDoesNotPersistTranscriptOrChargeUsage() {
         // 준비: 무음 이벤트와 저장/사용량 서비스 경계를 구성한다.
@@ -76,6 +77,7 @@ class VoiceStreamLifecycleTest {
         assertThat(relay.acceptPartial(1, 1)).isFalse();
     }
 
+    // AI 이벤트의 채널이 현재 연결과 다르면 저장이나 사용량 계산 전에 범위 오류로 반환하는지 확인한다.
     @Test
     void channelMismatchIsRejectedBeforePersistence() {
         // 준비
@@ -94,6 +96,7 @@ class VoiceStreamLifecycleTest {
         verifyNoInteractions(finals, streams, usage);
     }
 
+    // BE 중계가 무음 PCM도 AI 소켓에 그대로 보내며 별도 메시지나 처리를 추가하지 않는지 확인한다.
     @Test
     void silencePcmIsRelayedWithoutBackendSpeechDetection() {
         // 준비: AI 모델 대신 소켓만 mock 하며 무음 PCM을 넣는다.
@@ -111,6 +114,7 @@ class VoiceStreamLifecycleTest {
         verifyNoMoreInteractions(ai);
     }
 
+    // 준비 중 종료한 공개 소켓의 대기 PCM을 지우고, 뒤늦게 연결된 AI 소켓도 전송 없이 종료하는지 확인한다.
     @Test
     void closeBeforeAiAttachClosesSocketAndDiscardsBufferedAudio() throws Exception {
         // 준비: 연결 준비 중 오디오가 큐에 들어온 상황이다.
@@ -137,6 +141,7 @@ class VoiceStreamLifecycleTest {
         verify(socket).close(CloseStatus.NORMAL);
     }
 
+    // 회의 채널 하나만 완료를 보고하지 않아도 세션을 실패로 남기고 두 채널을 강제 종료하는지 확인한다.
     @Test
     void completionTimeoutFailsSessionAndForcesEveryChannelClosed() {
         // 준비: 마지막 STT 또는 번역이 제한 시간 안에 끝나지 않은 상태다.
@@ -164,6 +169,7 @@ class VoiceStreamLifecycleTest {
         assertThat(registry.closeSession("audit", "SESSION_COMPLETE")).isCompleted();
     }
 
+    // 기한 전에 발생한 비동기 연결 실패의 구체 코드가 HTTP 종료 요청에 전달되고 연결이 닫히는지 확인한다.
     @Test
     void completionPreservesAsyncDomainFailureCodeAndCleansTheConnection() {
         // 준비: timeout 전에 AI 연결이 실패한 종료 요청이다.
@@ -186,6 +192,7 @@ class VoiceStreamLifecycleTest {
         verify(connection).forceClose(CloseStatus.SERVER_ERROR);
     }
 
+    // 메모리 등록에서 연결을 놓쳐도 DB에 채널 오류가 남은 새 완료 요청을 성공으로 처리하지 않는지 검사한다.
     @Test
     void completionRejectsDurableChannelFailureAfterRelayWasAlreadyRemoved() {
         // 준비: unmount 후 complete 요청이 올 때 relay registry는 비어 있고 DB에는 ERROR가 남아 있다.
@@ -202,6 +209,7 @@ class VoiceStreamLifecycleTest {
         verify(commands).finishCompletion(1L, "audit");
     }
 
+    // 이전에 완료한 세션을 다시 종료하면 연결을 비우는 요청 없이 남은 DB 정리만 실행하는지 확인한다.
     @Test
     void repeatedCompletionStillRunsTerminalCleanupWithoutFlushingAgain() {
         // 준비: 이미 완료된 과거 세션의 정리 요청이다.
@@ -220,6 +228,7 @@ class VoiceStreamLifecycleTest {
         verifyNoInteractions(registry);
     }
 
+    // 이미 실패한 세션의 반복 종료는 새 flush 없이 실패 응답을 유지하고 남은 연결을 강제로 닫는지 확인한다.
     @Test
     void repeatedFailedCompletionReturnsFailedStateWithoutReportingSuccessOrInvalidState() {
         // 준비: 이전 종료에서 실패가 확정된 세션을 화면 정리가 다시 종료한다.
@@ -243,6 +252,7 @@ class VoiceStreamLifecycleTest {
         verify(registry, never()).closeSession(any(), any());
     }
 
+    // 음성 인식 실패 진단에 세션·채널·발화 순서와 오류 코드를 남기고 비공개 원문과 공급자 메시지는 제외하는지 확인한다.
     @Test
     void speechFailureDiagnosticOmitsTranscriptAndProviderMessage() {
         // 준비: DB 행이 없는 STT 실패도 세션/발화 식별자로 추적하되 내용을 기록하지 않는다.
@@ -274,6 +284,7 @@ class VoiceStreamLifecycleTest {
         }
     }
 
+    // 저장 오류가 양쪽 종료 경계에 같은 비재시도 BE 오류로 전달되는지 확인한다.
     @Test
     void persistenceFailureIsNonRetryableBackendErrorOnSocketAndDrain() throws Exception {
         // 준비: 번역 저장 오류가 AI 연결 오류로 잘못 분류되지 않아야 한다.
@@ -298,11 +309,11 @@ class VoiceStreamLifecycleTest {
         assertThat(error.path("retryable").asBoolean()).isFalse();
         assertThatThrownBy(() -> relay.closeGracefully("SESSION_COMPLETE").join())
                 .hasCauseInstanceOf(BusinessException.class)
-                .satisfies(failure
-                        -> assertThat(((BusinessException) failure.getCause()).getErrorCode())
-                                .isEqualTo(VoiceErrorCode.BE_INTERNAL_ERROR));
+                .satisfies(failure -> assertThat(((BusinessException) failure.getCause()).getErrorCode())
+                        .isEqualTo(VoiceErrorCode.BE_INTERNAL_ERROR));
     }
 
+    // 브라우저가 공개 소켓을 종료 확인 전에 닫으면 DB 오류 상태를 기록한 뒤에만 연결 등록을 제거하는지 검사한다.
     @Test
     void interruptedDrainPersistsChannelErrorBeforeRemovingRegistryEntry() {
         // 준비: 화면 이탈의 graceful 요청 뒤 ACK 없이 public transport가 닫혔다.
@@ -330,6 +341,7 @@ class VoiceStreamLifecycleTest {
         assertThat(drained).isCompletedExceptionally();
     }
 
+    // 래핑된 준비 시간 초과가 재접속 가능한 오류 코드로 소켓에 전달되고 종료 future에도 보존되는지 검증한다.
     @Test
     void specificFailureCodeSurvivesNestedAsyncWrappers() throws Exception {
         // 준비: AI 준비 시간 초과를 발생시킨다.
@@ -354,11 +366,11 @@ class VoiceStreamLifecycleTest {
         assertThat(json.path("error").path("retryable").asBoolean()).isTrue();
         assertThatThrownBy(() -> relay.closeGracefully("SESSION_COMPLETE").join())
                 .hasCauseInstanceOf(BusinessException.class)
-                .satisfies(error
-                        -> assertThat(((BusinessException) error.getCause()).getErrorCode())
-                                .isEqualTo(VoiceErrorCode.AI_READY_TIMEOUT));
+                .satisfies(error -> assertThat(((BusinessException) error.getCause()).getErrorCode())
+                        .isEqualTo(VoiceErrorCode.AI_READY_TIMEOUT));
     }
 
+    // 미디어 자동 인식과 회의 수동 인식의 초기 요청이 기존 언어 설정과 PCM 샘플링을 보존하는지 확인한다.
     @Test
     void mediaAndMeetingStreamOpenPreserveManualAndAutomaticLanguages() throws Exception {
         // 준비
@@ -382,6 +394,7 @@ class VoiceStreamLifecycleTest {
         assertThat(meeting.path("manualSourceLanguage").asText()).isEqualTo("ja");
     }
 
+    // 단일 프레임 크기 제한과 AI 소켓 준비 전 대기량 3초 제한을 각각 적용하는지 확인한다.
     @Test
     void relayRejectsOversizedFrameAndCapsPreReadyBuffer() {
         // 준비
@@ -389,6 +402,8 @@ class VoiceStreamLifecycleTest {
 
         // 실행 및 검증: PCM 3초를 넘기는 준비 큐와 6400-byte 초과 frame을 거절한다.
         assertThatThrownBy(() -> relay.acceptAudio(new byte[6401])).isInstanceOf(BusinessException.class);
+
+        // 프레임 상한을 분리해 확인한 후 제한 내의 여러 작은 프레임을 모아 대기열의 합계 제한을 시험한다.
         for (int i = 0; i < 30; i++) {
             relay.acceptAudio(new byte[3200]);
         }
@@ -397,6 +412,7 @@ class VoiceStreamLifecycleTest {
                 .isInstanceOf(VoiceRelayConnection.BackpressureException.class);
     }
 
+    // 녹취를 저장하지 않는 실패 세션은 마지막 종료 결과와 함께 기존 발화도 제거하는지 확인한다.
     @Test
     void failurePathDeletesTranscriptWhenSavingIsDisabled() {
         // 준비: 저장하지 않기를 선택한 세션에 이미 일부 transcript가 저장되어 있다.
@@ -417,6 +433,7 @@ class VoiceStreamLifecycleTest {
         assertThat(VoiceSessionStatus.FAILED.isActiveLike()).isFalse();
     }
 
+    // 녹취 보관을 선택한 실패 세션은 원문을 유지하고 아직 번역 중인 발화만 재시도할 수 있게 처리하는지 확인한다.
     @Test
     void failureKeepsSavedTranscriptAndMakesUnfinishedTranslationRetryable() {
         // 준비: 원문 보관을 선택했지만 마지막 번역이 완료되지 못했다.
@@ -438,6 +455,7 @@ class VoiceStreamLifecycleTest {
         verify(pending).markTranslationFailed(VoiceErrorCode.COMPLETE_TIMEOUT);
     }
 
+    // 두 채널에 모두 종료를 요청하고 마지막 응답을 얻기 전에는 DB의 완료 전이가 일어나지 않는지 확인한다.
     @Test
     void successfulCompletionWaitsForBothMeetingChannels() {
         // 준비: 상대 발화가 아직 번역 중이고 본인 채널만 종료한 회의다.
@@ -457,6 +475,7 @@ class VoiceStreamLifecycleTest {
 
         // 실행: 양 채널 drain 확인 후에만 DB 완료를 확정한다.
         when(remote.closeGracefully("SESSION_COMPLETE")).thenAnswer(invocation -> {
+            // 상대 채널을 완료하기 직전에도 DB 완료를 호출하지 않았어야 한다.
             verify(commands, never()).finishCompletion(any(), any());
             remoteClosed.complete(null);
             return remoteClosed;
@@ -471,6 +490,7 @@ class VoiceStreamLifecycleTest {
         verify(remote, never()).forceClose(any());
     }
 
+    // 전송 계층의 종료 코드와 관계없이 확인 전 강제 종료는 future를 실패로 끝내고, 늦은 준비 이벤트는 연결을 되살리지 못하는지 확인한다.
     @ParameterizedTest
     @ValueSource(ints = {1000, 1011})
     void forceCloseCancelsPendingGracefulCompletionAndIgnoresLateReady(int closeCode) throws Exception {
@@ -496,6 +516,7 @@ class VoiceStreamLifecycleTest {
         verify(socket).close(status);
     }
 
+    // 오류 알림을 쓰는 도중 다시 오류 콜백이 들어와도 알림을 한 번만 시도하고 연결을 닫는지 확인한다.
     @Test
     void errorWhileSendingErrorClosesOnceWithoutRecursiveFailure() throws Exception {
         // 준비: public 소켓 쓰기가 실패하면 동일 handler로 transport 오류가 다시 들어온다.
@@ -519,6 +540,7 @@ class VoiceStreamLifecycleTest {
         assertThat(relay.isTerminated()).isTrue();
     }
 
+    // AI 연결 자체가 닫혔더라도 최종 종료 이벤트를 받지 못하면 마지막 결과 처리 대기를 실패로 끝내는지 확인한다.
     @Test
     void aiTransportCloseWithoutStreamClosedAcknowledgementFailsDrain() {
         // 준비: close 요청을 보냈지만 최종 이벤트 전달 확인은 받지 못했다.
@@ -541,6 +563,7 @@ class VoiceStreamLifecycleTest {
         assertThat(relay.isTerminated()).isTrue();
     }
 
+    // 이미 완료된 세션에서는 늦은 저장·실패·지연 갱신 요청이 발화나 사용량을 건드리지 않는지 확인한다.
     @Test
     void completedAndTranslationFailureCannotUpdateTerminalSession() throws Exception {
         // 준비: 이미 완료된 보관 세션도 새로운 pipeline 이벤트로 덮어쓰지 않는다.
@@ -565,6 +588,7 @@ class VoiceStreamLifecycleTest {
         verifyNoInteractions(segments, usage);
     }
 
+    // 앞서 실패한 소유 세션의 늦은 원문 확정은 공개 오류를 반환하고 발화·사용량을 저장하지 않는지 확인한다.
     @Test
     void failedSessionRejectsLateTranscriptFinal() throws Exception {
         // 준비: 종료 제한으로 FAILED 처리된 세션이다.

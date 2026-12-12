@@ -43,6 +43,7 @@ public class SpeakingAudioController {
                 SecurityUtil.getLoginUserId(principal), "/sessions/" + sessionId + "/turns/" + turnId + "/audio"));
     }
 
+    // LL이 반환한 개인 말하기 음원을 no-store 응답으로 내보낸다. 형식을 해석할 수 없으면 바이너리 기본값을 쓴다.
     private ResponseEntity<byte[]> response(SpeakingAudioObject audio) {
         MediaType mediaType;
         try {
@@ -50,6 +51,8 @@ public class SpeakingAudioController {
         } catch (Exception e) {
             mediaType = MediaType.APPLICATION_OCTET_STREAM;
         }
+
+        // Content-Type을 확정한 뒤 원본 바이트를 내보내고 브라우저나 중간 캐시에 음원이 남지 않게 한다.
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(mediaType).body(audio.bytes());
     }
 }

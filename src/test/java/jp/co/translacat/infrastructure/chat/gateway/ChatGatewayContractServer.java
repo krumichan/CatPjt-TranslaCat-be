@@ -29,6 +29,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public final class ChatGatewayContractServer {
+    /**
+     * 격리 실행이 명시되면 대역 계정을 사용하는 루프백 게이트웨이를 시작하고 주소를 기록한다.
+     * @throws Exception 필수 테스트 설정, 게이트웨이 시작 또는 주소 기록이 실패할 때
+     */
     public static void main(String[] args) throws Exception {
         if (!"true".equals(System.getenv("CHAT_GATEWAY_CONTRACT_TEST")))
             throw new IllegalStateException("Test fixture opt-in required.");
@@ -60,6 +64,8 @@ public final class ChatGatewayContractServer {
                                               .stream()
                                               .map(entry -> "--" + entry.getKey() + "=" + entry.getValue())
                                               .toArray(String[] ::new));
+
+        // 게이트웨이 설정이 끝나면 합성 계정을 등록하고 요청 가능한 상태가 된 뒤 주소를 기록한다.
         var user = User.createLocalUser("gateway@example.invalid", "synthetic", "synthetic", Role.ADMIN, "synthetic");
         user.setId(73L);
         when(context.getBean(UserRepository.class).findByEmail("gateway@example.invalid"))
@@ -68,6 +74,7 @@ public final class ChatGatewayContractServer {
                 "{\"origin\":\"http://127.0.0.1:" + context.getWebServer().getPort() + "\"}");
     }
 
+    // 자식 테스트 프로세스에서 전달받은 필수 설정을 읽는다. 값이 없으면 이름이나 내용을 노출하지 않고 실패한다.
     private static String required(String name) {
         var value = System.getenv(name);
         if (value == null || value.isBlank())

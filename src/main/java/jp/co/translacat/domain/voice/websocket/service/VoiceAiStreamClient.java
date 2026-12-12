@@ -94,6 +94,7 @@ public class VoiceAiStreamClient {
             root.put("sessionId", context.sessionId());
             root.put("channel", context.channel().name());
             root.put("mode", context.mode().name());
+            root.put("processingMode", storedPolicy.path("processingMode").asText("LIVE"));
             root.put("sourceLanguageMode", context.sourceLanguageMode().name());
 
             // 재연결에 넘기는 수동·최근 확정 언어는 실제 값과 null을 구분해 전송한다.

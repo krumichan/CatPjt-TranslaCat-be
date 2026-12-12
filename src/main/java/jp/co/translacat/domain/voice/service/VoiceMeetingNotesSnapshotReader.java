@@ -1,6 +1,7 @@
 package jp.co.translacat.domain.voice.service;
 
 import jp.co.translacat.domain.voice.entity.VoiceSession;
+import jp.co.translacat.domain.voice.enums.VoiceProcessingMode;
 import jp.co.translacat.domain.voice.enums.VoiceSessionStatus;
 import jp.co.translacat.domain.voice.model.VoiceMeetingNotes;
 import jp.co.translacat.domain.voice.repository.VoiceSegmentRepository;
@@ -40,6 +41,10 @@ public class VoiceMeetingNotesSnapshotReader {
         // 출처를 선택하거나 공급자를 호출하기 전에 앱의 기존 세션 소유권을 확인한다.
         VoiceSession session = sessions.findByIdAndUser_Id(sessionId, userId).orElseThrow(
                 () -> new BusinessException("Voice resource was not found.", VoiceErrorCode.NOT_FOUND));
+        if (VoiceProcessingMode.fromSnapshot(session.getPolicySnapshot()) == VoiceProcessingMode.FREE) {
+            throw new BusinessException("AI meeting notes are unavailable in free mode.",
+                    VoiceErrorCode.FREE_ACTION_UNAVAILABLE);
+        }
         boolean finalVersion = session.getStatus() == VoiceSessionStatus.COMPLETED
                 || session.getStatus() == VoiceSessionStatus.FAILED;
         List<VoiceMeetingNotes.Source> submitted = request == null || request.segments() == null

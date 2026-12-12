@@ -8,6 +8,7 @@ import jp.co.translacat.domain.voice.dto.response.VoiceSessionResponseDto;
 import jp.co.translacat.domain.voice.entity.VoiceSegment;
 import jp.co.translacat.domain.voice.entity.VoiceSession;
 import jp.co.translacat.domain.voice.entity.VoiceSessionChannel;
+import jp.co.translacat.domain.voice.enums.VoiceProcessingMode;
 
 import lombok.RequiredArgsConstructor;
 
@@ -24,7 +25,8 @@ public class VoiceResponseMapper {
         return new VoiceSessionResponseDto(session.getId(), session.getMode(), session.getSourceLanguageMode(),
                 session.getTargetLanguage(), session.isSaveTranscript(), session.getStatus(), session.getTitle(),
                 session.getProcessedAudioMs(), session.getCreatedAt(), session.getStartedAt(), session.getCompletedAt(),
-                channels.stream().map(this::toChannelResponse).toList());
+                channels.stream().map(this::toChannelResponse).toList(),
+                VoiceProcessingMode.fromSnapshot(session.getPolicySnapshot()));
     }
 
     public VoiceChannelResponseDto toChannelResponse(VoiceSessionChannel channel) {

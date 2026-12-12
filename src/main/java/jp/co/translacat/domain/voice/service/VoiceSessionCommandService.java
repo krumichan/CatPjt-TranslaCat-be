@@ -14,6 +14,7 @@ import jp.co.translacat.domain.voice.entity.VoiceSessionChannel;
 import jp.co.translacat.domain.voice.enums.VoiceChannel;
 import jp.co.translacat.domain.voice.enums.VoiceChannelStatus;
 import jp.co.translacat.domain.voice.enums.VoiceMode;
+import jp.co.translacat.domain.voice.enums.VoiceProcessingMode;
 import jp.co.translacat.domain.voice.enums.VoiceSegmentStatus;
 import jp.co.translacat.domain.voice.enums.VoiceSessionStatus;
 import jp.co.translacat.domain.voice.enums.VoiceSourceLanguageMode;
@@ -25,6 +26,7 @@ import jp.co.translacat.domain.voice.support.VoiceErrorCode;
 import jp.co.translacat.domain.voice.support.VoicePolicy;
 import jp.co.translacat.global.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,6 +47,28 @@ public class VoiceSessionCommandService {
     private final VoicePolicyProperties policy;
     private final ObjectMapper objectMapper;
 
+    @Value("${translacat.voice.free-translation-enabled:false}")
+    private boolean freeTranslationEnabled;
+
+    /**
+     * 現在のユーザー権限と運用設定で選択できる処理経路を返す。
+     */
+    @Transactional(readOnly = true)
+    public Map<VoiceProcessingMode, Boolean> processingModes(Long userId) {
+        User user = entityManager.find(User.class, userId);
+        if (user == null || !user.isActiveAccount()) {
+            throw notFound();
+        }
+        requireVoiceRole(user);
+
+        Map<VoiceProcessingMode, Boolean> available = new EnumMap<>(VoiceProcessingMode.class);
+        for (VoiceProcessingMode mode : VoiceProcessingMode.values()) {
+            available.put(mode, mode.allows(user.getAuthority()) && (mode != VoiceProcessingMode.FREE
+                    || freeTranslationEnabled));
+        }
+        return available;
+    }
+
     /**
      * 사용자의 언어와 모드, 활성 세션 및 일일 한도를 검사하고 Voice 세션과 채널을 한 트랜잭션에 만든다.
      * @param userId 기능 사용 권한이 있는 사용자 ID
@@ -63,6 +87,14 @@ public class VoiceSessionCommandService {
         }
 
         requireVoiceRole(user);
+        VoiceProcessingMode processingMode = request.processingMode() == null
+                ? VoiceProcessingMode.LIVE : request.processingMode();
+        if (!processingMode.allows(user.getAuthority())) {
+            throw new BusinessException("Voice processing mode requires admin access.", VoiceErrorCode.ROLE_NOT_ALLOWED);
+        }
+        if (processingMode == VoiceProcessingMode.FREE && !freeTranslationEnabled) {
+            throw new BusinessException("Local Voice translation is unavailable.", VoiceErrorCode.FREE_UNAVAILABLE);
+        }
 
         if (!sessionRepository.findActiveByUserId(userId, ACTIVE_STATUSES).isEmpty()) {
             throw new BusinessException(
@@ -83,7 +115,7 @@ public class VoiceSessionCommandService {
                 validated.sourceLanguageMode(),
                 validated.targetLanguage(),
                 validated.saveTranscript(),
-                createPolicySnapshot());
+                createPolicySnapshot(processingMode));
         sessionRepository.save(session);
 
         List<VoiceSessionChannel> channels = validated.mode()
@@ -288,9 +320,10 @@ public class VoiceSessionCommandService {
     }
 
     // 생성 순간의 길이·침묵·언어 전환 기준을 JSON으로 기록할 수 있게 직렬화한다.
-    private String createPolicySnapshot() {
+    private String createPolicySnapshot(VoiceProcessingMode processingMode) {
         try {
             return objectMapper.writeValueAsString(Map.of(
+                    "processingMode", processingMode,
                     "maxSessionMs", policy.getMaxSessionMs(),
                     "dailyLimitMs", policy.getDailyLimitMs(),
                     "endpointingSilenceMs", policy.getEndpointingSilenceMs(),

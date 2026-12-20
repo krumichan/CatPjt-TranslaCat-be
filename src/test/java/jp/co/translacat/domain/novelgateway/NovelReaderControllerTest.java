@@ -10,6 +10,43 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class NovelReaderControllerTest {
+    // 후속 후보는 한 회차의 원문 첫 시도에서만 받으며 문자열 ID 외의 데이터는 전달하지 않는다.
+    @Test
+    void invalidAudioBatchHintsNeverReachFacade() throws Exception {
+        // 준비: 모든 요청은 정상적인 단일 문장 정보에서 한 조건씩 바꾼다.
+        var facade = mock(NovelReaderFacade.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new NovelReaderController(facade))
+                .setControllerAdvice(new NovelReaderExceptionAdvice())
+                .build();
+        var json = new ObjectMapper();
+        var valid = json.readTree("""
+                {"revision":"r1","segmentId":"s2","language":"ja","voice":"qwen-prepared-01",
+                 "partIndex":0,"retryAttempt":0,"afterSegmentId":"s1","batchNextSegmentIds":["s3"]}
+                """);
+
+        // 실행: 중복, 본문 주입, 형식·개수 위반, 다른 언어·보이스·재시도·뒷조각을 HTTP에서 거부한다.
+        for (String fields : java.util.List.of(
+                "\"batchNextSegmentIds\":[]", "\"batchNextSegmentIds\":[\"s3\",\"s3\"]",
+                "\"batchNextSegmentIds\":[\"s1\"]", "\"batchNextSegmentIds\":[\"s2\"]",
+                "\"batchNextSegmentIds\":[\"本文。\"]", "\"batchNextSegmentIds\":[null]",
+                "\"batchNextSegmentIds\":[123]", "\"batchNextSegmentIds\":[true]",
+                "\"batchNextSegmentIds\":[\"" + "s".repeat(129) + "\"]",
+                "\"batchNextSegmentIds\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\"]",
+                "\"language\":\"ko\"", "\"voice\":\"marin\",\"afterSegmentId\":null",
+                "\"partIndex\":1,\"afterSegmentId\":null", "\"partIndex\":null",
+                "\"retryAttempt\":1", "\"retryAttempt\":null")) {
+            var body = (com.fasterxml.jackson.databind.node.ObjectNode) valid.deepCopy();
+            body.setAll((com.fasterxml.jackson.databind.node.ObjectNode) json.readTree("{" + fields + "}"));
+            mvc.perform(post("/api/v1/syosetu/n123aa/episodes/1/audio")
+                            .contentType("application/json").content(body.toString()))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.body.code").value("NOVEL_REQUEST_INVALID"));
+        }
+
+        // 검증: 어떤 잘못된 입력도 합성이나 캐시 조회까지 진행하지 않는다.
+        verifyNoInteractions(facade);
+    }
+
     // HTTP에서 명시한 영어 목표를 유지하고, 목표 언어를 생략한 이전 번역 요청은 한국어로 전달해야 한다.
     @Test
     void englishReaderAndCommandsKeepAnExplicitTargetWhileOldBodiesDefaultToKorean() throws Exception {

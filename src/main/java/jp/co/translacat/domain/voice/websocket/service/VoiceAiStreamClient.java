@@ -110,6 +110,9 @@ public class VoiceAiStreamClient {
                 root.put("lastLockedLanguage", context.lastLockedLanguage());
             }
             root.put("targetLanguage", context.targetLanguage());
+            if (!context.meetingLanguages().isEmpty()) {
+                root.set("meetingLanguages", objectMapper.valueToTree(context.meetingLanguages()));
+            }
 
             // 세션 상태를 채운 뒤 현재 스트림 PCM 규격과 프레임 길이를 별도로 넣는다.
             var audio = root.putObject("audioFormat");

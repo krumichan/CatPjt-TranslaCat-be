@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import jp.co.translacat.domain.voice.enums.VoiceChannel;
 import jp.co.translacat.domain.voice.enums.VoiceSegmentStatus;
 import jp.co.translacat.domain.voice.support.VoiceErrorCode;
+import jp.co.translacat.domain.voice.support.VoiceMeetingLanguages;
 import jp.co.translacat.global.exception.BusinessException;
 import jp.co.translacat.global.jpa.Base;
 import lombok.AccessLevel;
@@ -112,7 +113,12 @@ public class VoiceSegment extends Base {
         this.languageConfidence = languageConfidence;
         this.lockedLanguage = lockedLanguage;
         this.sourceText = sourceText;
-        this.targetLanguage = session.getTargetLanguage();
+
+        // 번역 실패 후 재시도하거나 완료 이벤트로 복원할 때도 같은 발화의 방향을 유지한다.
+        var meetingLanguages = VoiceMeetingLanguages.fromSnapshot(
+                session.getPolicySnapshot(), session.getSourceLanguageMode(), session.getTargetLanguage());
+        this.targetLanguage = VoiceMeetingLanguages.targetFor(
+                meetingLanguages, session.getTargetLanguage(), detectedLanguage);
         this.status = VoiceSegmentStatus.TRANSLATING;
         this.translationSkipped = false;
         this.retryCount = 0;

@@ -23,6 +23,7 @@ import jp.co.translacat.domain.voice.repository.VoiceSessionChannelRepository;
 import jp.co.translacat.domain.voice.repository.VoiceSessionRepository;
 import jp.co.translacat.domain.voice.repository.VoiceUsageLedgerRepository;
 import jp.co.translacat.domain.voice.support.VoiceErrorCode;
+import jp.co.translacat.domain.voice.support.VoiceMeetingLanguages;
 import jp.co.translacat.domain.voice.support.VoicePolicy;
 import jp.co.translacat.global.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
@@ -115,7 +116,7 @@ public class VoiceSessionCommandService {
                 validated.sourceLanguageMode(),
                 validated.targetLanguage(),
                 validated.saveTranscript(),
-                createPolicySnapshot(processingMode));
+                createPolicySnapshot(processingMode, validated.meetingLanguages()));
         sessionRepository.save(session);
 
         List<VoiceSessionChannel> channels = validated.mode()
@@ -302,8 +303,11 @@ public class VoiceSessionCommandService {
             manualSourceLanguages = normalized;
         }
 
-        return new ValidatedCreateRequest(
-                request.mode(), sourceLanguageMode, targetLanguage, saveTranscript, manualSourceLanguages);
+        // 단방향 자동 감지와 선택 언어 사이의 양방향 번역을 구분한다.
+        List<String> meetingLanguages =
+                VoiceMeetingLanguages.validate(request.meetingLanguages(), sourceLanguageMode, targetLanguage);
+        return new ValidatedCreateRequest(request.mode(), sourceLanguageMode, targetLanguage,
+                saveTranscript, manualSourceLanguages, meetingLanguages);
     }
 
     // 언어를 로케일 독립 소문자로 정리한다. null이거나 제품 지원 집합 밖이면 예외를 발생시킨다.
@@ -320,9 +324,9 @@ public class VoiceSessionCommandService {
     }
 
     // 생성 순간의 길이·침묵·언어 전환 기준을 JSON으로 기록할 수 있게 직렬화한다.
-    private String createPolicySnapshot(VoiceProcessingMode processingMode) {
+    private String createPolicySnapshot(VoiceProcessingMode processingMode, List<String> meetingLanguages) {
         try {
-            return objectMapper.writeValueAsString(Map.of(
+            Map<String, Object> snapshot = new LinkedHashMap<>(Map.of(
                     "processingMode", processingMode,
                     "maxSessionMs", policy.getMaxSessionMs(),
                     "dailyLimitMs", policy.getDailyLimitMs(),
@@ -332,6 +336,12 @@ public class VoiceSessionCommandService {
                     "languageLockConfidence", policy.getLanguageLockConfidence(),
                     "languageSwitchConfidence", policy.getLanguageSwitchConfidence(),
                     "languageSwitchConsecutiveCount", policy.getLanguageSwitchConsecutiveCount()));
+
+            // 기존 정책에는 새 필드를 추가하지 않는다. 선택한 경우에만 재연결 시 필요한 순서를 보존한다.
+            if (!meetingLanguages.isEmpty()) {
+                snapshot.put("meetingLanguages", meetingLanguages);
+            }
+            return objectMapper.writeValueAsString(snapshot);
         } catch (JsonProcessingException e) {
             throw new BusinessException("Failed to build Voice policy snapshot.", e);
         }
@@ -352,5 +362,6 @@ public class VoiceSessionCommandService {
     }
 
     private record ValidatedCreateRequest(VoiceMode mode, VoiceSourceLanguageMode sourceLanguageMode,
-            String targetLanguage, boolean saveTranscript, Map<VoiceChannel, String> manualSourceLanguages) {}
+            String targetLanguage, boolean saveTranscript, Map<VoiceChannel, String> manualSourceLanguages,
+            List<String> meetingLanguages) {}
 }

@@ -10,6 +10,7 @@ import jp.co.translacat.domain.voice.service.VoiceSourceReadingService;
 import jp.co.translacat.domain.voice.service.VoiceStreamCommandService;
 import jp.co.translacat.domain.voice.service.VoiceUsageQueryService;
 import jp.co.translacat.domain.voice.support.VoiceErrorCode;
+import jp.co.translacat.domain.voice.support.VoiceMeetingLanguages;
 import jp.co.translacat.global.exception.BusinessException;
 
 import lombok.RequiredArgsConstructor;
@@ -94,7 +95,10 @@ public class VoiceAiEventProcessor {
         }
         JsonNode targetLanguage = event.get("targetLanguage");
         if (hasTranslation || (targetLanguage != null && !targetLanguage.isNull())) {
-            if (!connection.context().targetLanguage().equals(requiredText(event, "targetLanguage"))) {
+            var context = connection.context();
+            String expected = VoiceMeetingLanguages.targetFor(context.meetingLanguages(),
+                    context.targetLanguage(), event.path("detectedLanguage").textValue());
+            if (!expected.equals(requiredText(event, "targetLanguage"))) {
                 throw invalidSchema("Partial target language does not match the Voice session.");
             }
         }
@@ -186,8 +190,12 @@ public class VoiceAiEventProcessor {
 
         // 확정할 발화가 있는 실패만 저장 현황과 발화 순서에 반영한다.
         if (globalSequence != null) {
-            finalResultCommandService.persistTranslationFailure(connection.context(), event, globalSequence);
+            boolean relay = finalResultCommandService.persistTranslationFailure(connection.context(), event,
+                    globalSequence);
             connection.markFinalized(globalSequence);
+            if (!relay) {
+                return ProcessedEvent.suppressed(VoiceAiEventType.VOICE_PIPELINE_FAILED);
+            }
         }
 
         return normal(VoiceAiEventType.VOICE_PIPELINE_FAILED, event);

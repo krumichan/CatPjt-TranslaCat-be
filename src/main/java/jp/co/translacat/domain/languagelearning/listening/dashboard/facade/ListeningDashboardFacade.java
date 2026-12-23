@@ -49,14 +49,18 @@ public class ListeningDashboardFacade {
         return dailySetFacade.policy();
     }
 
+    // 주어진 경로에 실제로 지정된 날짜와 듣기 유형만 추가한 인코딩된 상대 URI를 반환한다.
     private String range(String path, LocalDate from, LocalDate to, ListeningTaskType taskType) {
         var builder = UriComponentsBuilder.fromPath(path);
+
+        // 생략한 필터는 URL에서 빼 두어 LL이 사용자 설정과 기본 범위를 적용할 수 있게 한다.
         if (from != null)
             builder.queryParam("from", from);
         if (to != null)
             builder.queryParam("to", to);
         if (taskType != null)
             builder.queryParam("taskType", taskType);
+
         return builder.build().encode().toUriString();
     }
 }

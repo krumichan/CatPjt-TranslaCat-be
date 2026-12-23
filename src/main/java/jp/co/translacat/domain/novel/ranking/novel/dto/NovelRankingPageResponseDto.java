@@ -15,10 +15,15 @@ public class NovelRankingPageResponseDto {
     private PageNumberResponseDto pageInfo;
     private List<NovelRankingResponseDto> rankings;
 
+    /**
+     * 플랫폼이 반환한 페이지 이동 정보와 작품을 순위 오름차순으로 변환한다.
+     */
     public static NovelRankingPageResponseDto of(
             PageNumberContext pageNumberContext, List<NovelContext> novelContexts) {
         NovelRankingPageResponseDto response = new NovelRankingPageResponseDto();
         response.setPageInfo(PageNumberResponseDto.of(pageNumberContext));
+
+        // 페이지 이동 정보와 작품 목록을 따로 구성한다. 수집 배열 순서에 관계없이 순위값으로 정렬한다.
         response.setRankings(novelContexts.stream()
                         .sorted(Comparator.comparingInt(NovelContext::getRank))
                         .map(NovelRankingResponseDto::of)

@@ -19,6 +19,7 @@ class HistoryLanguageMetadataTest {
 
     record Report(List<LearningHistoryItemResponseDto> history, LevelTestHistoryItemResponseDto summary) {}
 
+    // 기존 중첩 이력과 레벨 요약에는 새 언어 필드만 null로 보완되고 저장된 점수가 보존되는지 확인한다.
     @Test
     void nestedReportAndLevelSummaryOnlyBackfillTheNewMetadata() throws Exception {
         // 준비: 기존 report.history와 레벨 상세 summary 형태를 한 응답 안에 둔다.
@@ -30,7 +31,7 @@ class HistoryLanguageMetadataTest {
                   "proficiencyBand":"ADVANCED","domainScores":null,"completedAt":"2026-10-16T01:00:00"}}
                 """.getBytes(StandardCharsets.UTF_8);
 
-        // 실행
+        // 최상위 보고서 타입으로 변환해 배열 안의 이력과 단일 레벨 요약을 모두 따라가는 경로를 검사한다.
         var report = HistoryLanguageMetadata.readValue(json, bytes, Report.class);
 
         // 검증: 새 언어만 null이며 원래의 상태·점수는 보존한다.
@@ -41,6 +42,7 @@ class HistoryLanguageMetadataTest {
         assertEquals(80, report.summary().overallScore());
     }
 
+    // 언어 필드가 생략된 경우에도 기존 제목과 길이가 없으면 역직렬화 오류가 나는지 확인한다.
     @Test
     void originalRequiredFieldsRemainStrictAfterMetadataBackfill() {
         // 준비: 새 언어 외에 기존 필수 title과 primitive durationSeconds도 빠진 계약이다.

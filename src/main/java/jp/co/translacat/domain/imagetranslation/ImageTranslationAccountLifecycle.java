@@ -116,11 +116,13 @@ final class ImageTranslationAccountLifecycle implements AccountDeletionDomainCle
         job.attribution = null;
     }
 
-    // 物理削除済みの回を、所有者フェンスを確認した後に消去する。
+    // アカウント削除の受付と所有者フェンスが残る場合に、物理削除済みの回を取り除く。
+    // 既に除去済みなら true を返し、所有者または状態が一致しない場合は false を返す。
     private boolean deletePurgedJob(long owner, UUID jobId) {
         if (!accounts.lockDeletionAccepted(owner) || !store.lockOwner(owner)) {
             return false;
         }
+        // アカウントと機能の所有者を確認した後で回をロックし、通常の期限切れ処理と区別する。
         Job job = store.find(jobId, true);
         if (job == null) {
             return true;

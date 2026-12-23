@@ -19,6 +19,7 @@ class DailyWritingFacadeCutoverTest {
     private final DailyWritingFacade facade = new DailyWritingFacade(gateway);
     private final LocalDate day = LocalDate.of(2026, 9, 26);
 
+    // 오늘의 작문 세트는 인증된 사용자와 유형만 LL에 보내고 반환된 객체를 사용해야 한다.
     @Test
     void generationSendsOnlyAuthenticatedUserAndMode() {
         // 준비: LL이 기존 세트를 찾거나 최초 snapshot을 원자적으로 생성한다.
@@ -34,6 +35,7 @@ class DailyWritingFacadeCutoverTest {
         verifyNoMoreInteractions(gateway);
     }
 
+    // 이력 조회는 사용자·날짜·유형으로 LL을 한 번 호출하고 같은 결과를 반환해야 한다.
     @Test
     void historyReadsOnlyLlData() {
         // 준비: 새 LL 이력을 조회한다.
@@ -45,10 +47,12 @@ class DailyWritingFacadeCutoverTest {
 
         // 검증
         assertSame(existing, result);
+        // 콘텐츠가 그대로 반환되었으면 게이트웨이에 이력 조회 외의 동작이 없었는지도 검사한다.
         verify(gateway).findByDate(123L, day, DailyWritingType.FREE);
         verifyNoMoreInteractions(gateway);
     }
 
+    // LL 연결이 실패하면 원래 예외를 전달하고 다른 작문 생성 경로를 호출하지 않아야 한다.
     @Test
     void remoteFailureDoesNotCreateCoreSet() {
         // 준비: LL 조회가 연결 오류를 반환한다.

@@ -22,7 +22,9 @@ import java.time.LocalDateTime;
         })
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class FriendRequest extends BaseAuditable {
-    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "requester_user_id", nullable = false, updatable = false)
@@ -32,7 +34,9 @@ public class FriendRequest extends BaseAuditable {
     @JoinColumn(name = "receiver_user_id", nullable = false, updatable = false)
     private User receiverUser;
 
-    @Enumerated(EnumType.STRING) @Column(nullable = false, length = 20) private FriendRequestStatus status;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private FriendRequestStatus status;
 
     @Column(name = "requested_at", nullable = false, updatable = false) private LocalDateTime requestedAt;
 
@@ -55,18 +59,30 @@ public class FriendRequest extends BaseAuditable {
         return new FriendRequest(requesterUser, receiverUser);
     }
 
+    /**
+     * 대기 요청의 상태를 수락으로 바꾸고 처리 시각을 기록한다. 호출자가 사용자 권한을 검증한다.
+     * @throws BusinessException 이미 처리된 요청인 경우
+     */
     public void accept() {
         validatePending();
         this.status = FriendRequestStatus.ACCEPTED;
         this.respondedAt = LocalDateTime.now();
     }
 
+    /**
+     * 대기 요청의 상태를 거절으로 바꾸고 처리 시각을 기록한다. 호출자가 사용자 권한을 검증한다.
+     * @throws BusinessException 이미 처리된 요청인 경우
+     */
     public void reject() {
         validatePending();
         this.status = FriendRequestStatus.REJECTED;
         this.respondedAt = LocalDateTime.now();
     }
 
+    /**
+     * 대기 요청의 상태를 취소으로 바꾸고 처리 시각을 기록한다. 호출자가 사용자 권한을 검증한다.
+     * @throws BusinessException 이미 처리된 요청인 경우
+     */
     public void cancel() {
         validatePending();
         this.status = FriendRequestStatus.CANCELED;

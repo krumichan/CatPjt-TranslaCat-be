@@ -6,6 +6,9 @@ import jp.co.translacat.infrastructure.novel.client.NovelGatewayException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.util.HashSet;
+import java.util.List;
+
 @Service
 @RequiredArgsConstructor
 public class NovelReaderCommandService {
@@ -21,12 +24,13 @@ public class NovelReaderCommandService {
             requireToken(idempotencyKey, 128);
         }
     }
-    /** 새 클라이언트는 남은 버퍼, 재시도 번호, 완료를 기다릴 직전 원문 문단을 선택적으로 전달한다. */
+    /** 원문 묶음 합성은 후속 문장 ID만 전달한다. 실제 원문과 연속 순서는 소설 서버에서 확인한다. */
     public record
             AudioRequest(String revision, String segmentId, String language, Integer partIndex, String targetLanguage,
                          String voice, @JsonInclude(JsonInclude.Include.NON_NULL) Integer bufferMs,
                          @JsonInclude(JsonInclude.Include.NON_NULL) Integer retryAttempt,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) String afterSegmentId) {
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String afterSegmentId,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) List<?> batchNextSegmentIds) {
         public AudioRequest(String revision, String segmentId, String language, Integer partIndex) {
             this(revision, segmentId, language, partIndex, "ko", null);
         }
@@ -47,6 +51,14 @@ public class NovelReaderCommandService {
             this(revision, segmentId, language, partIndex, targetLanguage, voice, bufferMs, retryAttempt, null);
         }
 
+        /** 기존 선행 문장 대기 요청은 별도 묶음 없이 처리한다. */
+        public AudioRequest(String revision, String segmentId, String language, Integer partIndex, String targetLanguage,
+                String voice, Integer bufferMs, Integer retryAttempt, String afterSegmentId) {
+            this(revision, segmentId, language, partIndex, targetLanguage, voice, bufferMs, retryAttempt,
+                    afterSegmentId, null);
+        }
+
+        /** 일본어 Qwen 첫 시도에서만 현재 문장과 다른 후속 ID를 최대 일곱 개 허용한다. */
         public AudioRequest {
             targetLanguage = jp.co.translacat.novel.domain.NovelTargetLanguage.normalize(targetLanguage);
             voice = voice == null ? "marin" : voice;
@@ -73,6 +85,26 @@ public class NovelReaderCommandService {
                     || (bufferMs != null && (bufferMs < 0 || bufferMs > 3_600_000))
                     || (retryAttempt != null && (retryAttempt < 0 || retryAttempt > 31))) {
                 throw new NovelGatewayException(400, "NOVEL_REQUEST_INVALID", false);
+            }
+
+            // 단독 재생은 기존 JSON을 유지한다. 묶음 후보는 첫 조각의 명시적인 최초 요청만 받는다.
+            if (batchNextSegmentIds != null) {
+                if (!"ja".equals(language) || !voice.startsWith("qwen-prepared-")
+                        || !Integer.valueOf(0).equals(partIndex) || !Integer.valueOf(0).equals(retryAttempt)
+                        || batchNextSegmentIds.isEmpty() || batchNextSegmentIds.size() > 7) {
+                    throw new NovelGatewayException(400, "NOVEL_REQUEST_INVALID", false);
+                }
+
+                // 숫자와 불리언이 문자열 ID로 자동 변환되지 않도록 JSON 원소의 실제 타입부터 검사한다.
+                var seen = new HashSet<String>();
+                seen.add(segmentId);
+                seen.add(afterSegmentId);
+                for (Object candidate : batchNextSegmentIds) {
+                    if (!(candidate instanceof String id) || !id.matches("[A-Za-z0-9_-]{1,128}") || !seen.add(id)) {
+                        throw new NovelGatewayException(400, "NOVEL_REQUEST_INVALID", false);
+                    }
+                }
+                batchNextSegmentIds = List.copyOf(batchNextSegmentIds);
             }
         }
     }

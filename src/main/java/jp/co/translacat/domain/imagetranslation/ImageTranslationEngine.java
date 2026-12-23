@@ -205,7 +205,7 @@ final class ImageTranslationEngine {
         return node.booleanValue();
     }
 
-    // 意味のある文字列だけを指定された上限まで保存する。
+    // JSON の文字列から空白だけの値と上限超過を除外する。欠損や型違いを表示契約のエラーに統一する。
     private static String requireText(JsonNode node, int maxLength) {
         String value = node.textValue();
         if (value == null || value.isBlank() || value.length() > maxLength) {
@@ -214,7 +214,7 @@ final class ImageTranslationEngine {
         return value;
     }
 
-    // NaN、無限大、画像外の座標や信頼度は受け付けない。
+    // 座標または信頼度を 0 以上・指定上限以下の有限値として読み出す。範囲外や型違いは表示契約のエラーとする。
     private static double boundedNumber(JsonNode node, double maximum) {
         double value = node.doubleValue();
         if (!node.isNumber() || !Double.isFinite(value) || value < 0 || value > maximum) {
@@ -223,7 +223,8 @@ final class ImageTranslationEngine {
         return value;
     }
 
-    // 上流の本文や例外メッセージを公開せず、HTTP 状態と失敗種別だけを採用する。
+    // 上流の原因を上限の深さまで調べ、利用者に返す処理段階・エラーコードとページ再試行の可否へ変換する。
+    // 上流の本文と元の例外メッセージは結果に含めない。
     private static WorkFailure classify(RuntimeException error) {
         Throwable cause = error;
         for (int depth = 0; cause != null && depth < 8; depth++, cause = cause.getCause()) {
@@ -238,6 +239,8 @@ final class ImageTranslationEngine {
                 }
                 return invalidResponse();
             }
+
+            // デコード失敗は無効な応答として扱い、その後で接続失敗と回路遮断の再試行可否を決める。
             if (cause instanceof CodecException || cause instanceof DataBufferLimitException) {
                 return invalidResponse();
             }

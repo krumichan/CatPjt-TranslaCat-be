@@ -23,8 +23,11 @@ public class RemoteDailyWritingGateway implements DailyWritingGateway {
         this.clients = clients;
     }
 
+    // LL의 작문 세트·답안·리포트 처리에 사용할 클라이언트를 반환한다. 연결을 비활성화한 배포에서는 503 예외를 던진다.
     private LanguageLearningWritingClient client() {
         var value = clients.getIfAvailable();
+
+        // 설정된 원격 연결이 없으면 여기서 실패해 원격 작업이 시작되지 않도록 한다.
         if (value == null)
             throw new LanguageLearningServiceException(HttpStatus.SERVICE_UNAVAILABLE, "LL_WRITING_REMOTE_DISABLED",
                     "Writing 서비스 연결이 비활성화되어 있습니다.");

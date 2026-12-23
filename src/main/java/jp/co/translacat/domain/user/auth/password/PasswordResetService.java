@@ -31,6 +31,13 @@ public class PasswordResetService {
 
     @PersistenceContext private EntityManager entities;
 
+    /**
+     * 이메일 복구 증명으로 기존 비밀번호를 변경하고 같은 트랜잭션에서 기존 세션을 폐기한다.
+     * @param email 재설정할 계정 이메일
+     * @param verificationToken 비밀번호 재설정용 일회성 이메일 증명 원문
+     * @param password 검증 뒤 해시로만 저장할 새 비밀번호
+     * @throws AuthException 입력이나 증명이 잘못됐거나 계정을 재설정할 수 없는 경우
+     */
     @Transactional
     public void complete(String email, String verificationToken, String password) {
         // 비밀번호를 trim하거나 로그에 남기지 않는다. 실패·재사용 요청에도 같은 제한을 적용한다.
@@ -42,10 +49,13 @@ public class PasswordResetService {
         // 탈퇴·동시 로그인과 같은 사용자 잠금을 먼저 얻은 뒤 일회용 증명을 소비한다.
         var user = users.findLockedById(candidate.getId()).orElseThrow(this::invalid);
         entities.refresh(user, LockModeType.PESSIMISTIC_WRITE);
-        if (!user.isActiveAccount() || !user.hasPassword()
+        if (!user.isActiveAccount()
+                || !user.hasPassword()
                 || !normalizedEmail.equals(AuthInputs.normalizeEmail(user.getEmail()))) {
             throw invalid();
         }
+
+        // 계정 잠금과 최신 이메일 확인을 마친 뒤 그 계정에 묶인 증명만 소비한다.
         try {
             verification.consume(
                     verificationToken, normalizedEmail, EmailVerificationPurpose.RESET_PASSWORD, user.getId());

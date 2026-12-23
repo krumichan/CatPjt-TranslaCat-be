@@ -46,6 +46,7 @@ public class LanguageLearningInternalJwtProvider {
      * 외부 Listening 정책 조회를 Ktor Settings에 전달하는 서비스 전용 토큰이다.
      */
     public String issueSettingsServiceToken() {
+        // 발급 시간과 만료 시간은 같은 시계 값을 기준으로 계산하고 Settings 읽기 범위만 부여한다.
         Instant now = clock.instant();
         return Jwts.builder()
                 .issuer(issuer)
@@ -64,6 +65,7 @@ public class LanguageLearningInternalJwtProvider {
 
     /** 계획 capability의 소유자 검증은 LL이 하며 서비스 토큰에 임의 userId를 넣지 않는다. */
     public String issueWebAiServiceToken() {
+        // 호출 서비스에만 권한을 부여한다. 실제 소유자는 LL이 계획 토큰으로 확인하므로 사용자 ID를 싣지 않는다.
         Instant now = clock.instant();
         return Jwts.builder()
                 .issuer(issuer)
@@ -91,9 +93,11 @@ public class LanguageLearningInternalJwtProvider {
         return issueKeywordToken(adminUserId, true);
     }
 
+    // 이미 인증된 양수 사용자 ID로 키워드 전용 토큰을 서명한다. 관리자 여부는 호출자가 확인한 권한을 받는다.
     private String issueKeywordToken(Long userId, boolean admin) {
         if (userId == null || userId <= 0)
             throw new IllegalArgumentException("내부 JWT userId는 양수여야 합니다.");
+        // 유효한 사용자 ID를 확인한 뒤 키워드용 목적과 역할을 넣고 짧은 유효기간을 설정한다.
         Instant now = clock.instant();
         return Jwts.builder()
                 .issuer(issuer)
@@ -118,11 +122,13 @@ public class LanguageLearningInternalJwtProvider {
         return issue(userId, true);
     }
 
+    // 이미 인증된 사용자 또는 관리자의 일반 LL 내부 토큰을 반환한다. 사용자 ID가 양수가 아니면 발급하지 않는다.
     private String issue(Long userId, boolean administrator) {
         if (userId == null || userId <= 0) {
             throw new IllegalArgumentException("내부 JWT userId는 양수여야 합니다.");
         }
 
+        // 주체와 역할을 확정한 뒤 같은 시각을 발급·만료의 기준으로 사용해 토큰에 서명한다.
         Instant now = clock.instant();
         return Jwts.builder()
                 .issuer(issuer)

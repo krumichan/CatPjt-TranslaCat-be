@@ -61,6 +61,7 @@ public class ChatCoreDirectoryStorageHttpTest {
     private static final String OBJECT = "open-chat-profiles/73/00000000-0000-0000-0000-000000000001.png";
     private static final byte[] PNG = {(byte) 137, 80, 78, 71, 13, 10, 26, 10};
 
+    // 서명용 임시 키와 루프백 포트를 확정해 실제 HTTP 검증에서 같은 서버를 사용한다.
     @BeforeAll
     static void start() {
         new SecureRandom().nextBytes(KEY);
@@ -74,6 +75,11 @@ public class ChatCoreDirectoryStorageHttpTest {
             context.close();
     }
 
+    /**
+     * 계정·관계·파일 저장소 대역으로 격리된 Core 서버를 시작한다.
+     * @param key 이번 실행의 서비스 토큰을 검증할 합성 키
+     * @return 루프백에 바인딩된 컨텍스트. 호출자가 종료한다.
+     */
     public static ServletWebServerApplicationContext createServer(byte[] key) {
         // default properties보다 host 환경변수 우선순위가 높으므로 합성 설정은 process 내부 인자로 고정한다.
         // OS 명령줄에는 test main만 있고, 이 메모리 인자의 임시 key를 출력하지 않는다.
@@ -93,6 +99,8 @@ public class ChatCoreDirectoryStorageHttpTest {
         settings.put("chat.core.identity.audience", "translacat-be");
         settings.put("chat.core.identity.service", "translacat-chat");
         settings.put("chat.core.identity.secret-base64", Base64.getEncoder().encodeToString(key));
+
+        // 모든 설정을 완성한 뒤 명시적 실행 인자로 변환해 호스트 설정의 영향을 차단한다.
         String[] arguments = settings.entrySet()
                                      .stream()
                                      .map(setting -> "--" + setting.getKey() + "=" + setting.getValue())
@@ -100,17 +108,26 @@ public class ChatCoreDirectoryStorageHttpTest {
         return (ServletWebServerApplicationContext) new SpringApplicationBuilder(TestApplication.class).run(arguments);
     }
 
+    // 케이스마다 저장소 호출 이력과 메모리 객체를 비운 다음 공통 계정 상태를 다시 준비한다.
     @BeforeEach
     void prepare() {
         users = context.getBean(UserRepository.class);
         profiles = context.getBean(UserProfileRepository.class);
         storage = context.getBean(MemoryStorage.class);
+
+        // 사용할 대역을 꺼낸 다음 이전 케이스의 응답과 개체를 정리한다.
         reset(users, profiles, context.getBean(FriendService.class), context.getBean(UserBlockService.class),
                 context.getBean(FriendRequestRepository.class));
         storage.values.clear();
+
+        // 정리가 끝난 뒤 기본 응답을 등록해야 이번 요청에서 발생한 호출을 구별할 수 있다.
         seed(context);
     }
 
+    /**
+     * 대역 저장소에 큰 정수 ID를 가진 요청자와 관계 조회 대상 하나를 등록한다.
+     * @param server 공통 계정·프로필 대역을 포함한 격리 테스트 컨텍스트
+     */
     public static void seed(ServletWebServerApplicationContext server) {
         var users = server.getBean(UserRepository.class);
         User user = User.createLocalUser(
@@ -119,6 +136,8 @@ public class ChatCoreDirectoryStorageHttpTest {
         when(users.findById(ID)).thenReturn(Optional.of(user));
         when(users.findByPublicId("public-large")).thenReturn(Optional.of(user));
         when(users.existsById(ID)).thenReturn(true);
+
+        // 요청자를 준비한 다음 별도 대상을 등록해 자기 자신과 상대 계정의 조회를 구분한다.
         User target = User.createLocalUser("target@example.invalid", "unused", "target", Role.USER, "public-target");
         target.setId(74L);
         when(users.findById(74L)).thenReturn(Optional.of(target));
@@ -126,12 +145,13 @@ public class ChatCoreDirectoryStorageHttpTest {
         when(server.getBean(UserProfileRepository.class).findByUserIdInAndDeletedFalse(any())).thenReturn(List.of());
     }
 
+    // 큰 ID의 정밀도와 비어 있는 실제 프로필, 누락 목록이 HTTP 계약대로 유지되는지 확인한다.
     @Test
     void accountProjectionPreservesLongIdDefaultSummaryAndNullableActualProfile() throws Exception {
         // 실행
         var response = json("/accounts/lookup", "chat:accounts:read", "{\"userIds\":[" + ID + ",99],\"publicIds\":[]}");
 
-        // 검증: 합성 repository만 읽고 profile을 생성·저장하지 않는다.
+        // 응답의 ID와 두 프로필 표현을 확인한 다음 저장 호출이 발생하지 않았는지 검증한다.
         assertThat(response.statusCode()).isEqualTo(200);
         var body = JSON.readTree(response.body());
         var account = body.path("accounts").get(0);
@@ -145,9 +165,10 @@ public class ChatCoreDirectoryStorageHttpTest {
         verify(users, never()).save(any());
     }
 
+    // 공개 ID로 찾은 계정이 현재 프로필과 저장소 URL을 제공하고 누락된 공개 ID는 별도 배열에 담는지 확인한다.
     @Test
     void actualProfileAndPublicIdLookupUseCurrentStorageUrlProjection() throws Exception {
-        // 준비
+        // 프로필 이미지 키가 있는 계정을 준비해 저장소의 URL 변환까지 확인한다.
         var profile = UserProfile.createDefault(users.findById(ID).orElseThrow());
         profile.updateText("별명", "상태");
         profile.replaceProfileImageObjectKey("user-profiles/73/legacy.png");
@@ -166,6 +187,7 @@ public class ChatCoreDirectoryStorageHttpTest {
         assertThat(body.at("/missingPublicIds/0").textValue()).isEqualTo("absent");
     }
 
+    // 계정 조회 본문을 입력 경계에서 거부할 때 두 저장소 모두 조회하지 않는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"{}", "{\"userIds\":[0],\"publicIds\":[]}", "{\"userIds\":[\"73\"],\"publicIds\":[]}",
                          "{\"userIds\":[9223372036854775808],\"publicIds\":[]}", "{\"userIds\":[],\"publicIds\":[]}",
@@ -174,17 +196,19 @@ public class ChatCoreDirectoryStorageHttpTest {
     void invalidAccountBodyNeverTouchesCore(String body) throws Exception {
         // 준비
         clearInvocations(users, profiles);
-        // 실행
+
+        // 서비스 인증은 정상인 채로 유효하지 않은 본문만 전달한다.
         var response = json("/accounts/lookup", "chat:accounts:read", body);
         // 검증
         assertThat(response.statusCode()).isEqualTo(400);
         verifyNoInteractions(users, profiles);
     }
 
+    // 기존 관계 상태의 우선순위가 HTTP 응답에서도 유지되고 누락 계정은 따로 반환되는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"SELF", "BLOCKED", "FRIEND", "REQUEST_SENT", "REQUEST_RECEIVED", "NONE"})
     void relationshipUsesExistingPriorityPolicy(String expected) throws Exception {
-        // 준비
+        // 자기 자신, 친구, 차단, 요청 방향을 각 경우에 맞춰 준비한다.
         long target = expected.equals("SELF") ? ID : 74;
         when(context.getBean(UserBlockService.class).isBlockedBetween(ID, target))
                 .thenReturn(expected.equals("BLOCKED"));
@@ -197,7 +221,8 @@ public class ChatCoreDirectoryStorageHttpTest {
                     .thenReturn(Optional.of(expected.equals("REQUEST_SENT") ? FriendRequest.create(source, other)
                                                                             : FriendRequest.create(other, source)));
         }
-        // 실행
+
+        // 관계가 있는 계정과 찾을 수 없는 계정을 같은 요청에 넣어 두 결과를 함께 검사한다.
         var response = json("/relations/query", "chat:relations:read",
                 "{\"requesterUserId\":" + ID + ",\"targetUserIds\":[" + target + ",99]}");
         // 검증
@@ -207,17 +232,20 @@ public class ChatCoreDirectoryStorageHttpTest {
         assertThat(body.at("/missingUserIds/0").longValue()).isEqualTo(99);
     }
 
+    // 다른 작업용 서비스 권한을 계정 조회에 사용하면 계정과 프로필을 읽기 전에 거부하는지 확인한다.
     @Test
     void exactOperationScopeAndServiceSubjectAreRequiredBeforeLookup() throws Exception {
         // 준비
         clearInvocations(users, profiles);
-        // 실행
+
+        // 조회 본문은 그대로 보내고 서비스 권한만 다른 작업용으로 교체한다.
         var response = json("/accounts/lookup", "chat:storage:read", "{\"userIds\":[73],\"publicIds\":[]}");
         // 검증
         assertThat(response.statusCode()).isEqualTo(401);
         verifyNoInteractions(users, profiles);
     }
 
+    // 같은 합성 이미지 키를 저장·조회·삭제하며 각 HTTP 연산과 메모리 저장소의 최종 상태를 검사한다.
     @Test
     void rawImageStoreResolveAndDeleteUseOnlyTestMemoryStorage() throws Exception {
         // 실행: 실제 HTTP binary, JSON, 삭제 경로를 차례로 통과한다.
@@ -226,7 +254,8 @@ public class ChatCoreDirectoryStorageHttpTest {
                 "/storage/urls", "chat:storage:read", JSON.writeValueAsString(Map.of("objectKeys", List.of(OBJECT))));
         var deleted = request("DELETE", "/storage/objects", "chat:storage:delete",
                 JSON.writeValueAsBytes(Map.of("objectKey", OBJECT)), "application/json", null);
-        // 검증
+
+        // 앞선 저장과 URL 응답이 성공하고 마지막 삭제 이후 저장소에 객체가 남지 않는지 확인한다.
         assertThat(stored.statusCode()).isEqualTo(204);
         assertThat(url.statusCode()).isEqualTo(200);
         assertThat(JSON.readTree(url.body()).at("/objects/0/url").textValue()).endsWith(OBJECT);
@@ -234,6 +263,7 @@ public class ChatCoreDirectoryStorageHttpTest {
         assertThat(storage.values).isEmpty();
     }
 
+    // 허용되지 않는 저장소 키에 대해 URL 해석과 삭제가 모두 400으로 끝나는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"user-profiles/73/a.png", "open-chat-profiles/../a.png", "chat-ai/1/%2e%2e/a.png",
                          "chat-ai//a.png", "chat-ai/1/./a.png"})
@@ -243,12 +273,14 @@ public class ChatCoreDirectoryStorageHttpTest {
                 json("/storage/urls", "chat:storage:read", JSON.writeValueAsString(Map.of("objectKeys", List.of(key))));
         var deleted = request("DELETE", "/storage/objects", "chat:storage:delete",
                 JSON.writeValueAsBytes(Map.of("objectKey", key)), "application/json", null);
-        // 검증
+
+        // 두 연산의 입력 오류와 대역 저장소의 최종 상태를 대조한다.
         assertThat(response.statusCode()).isEqualTo(400);
         assertThat(deleted.statusCode()).isEqualTo(400);
         assertThat(storage.values).isEmpty();
     }
 
+    // 이미지 입력이나 키 규칙을 위반하면 객체 쓰기를 시작하지 않는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"signature", "mime", "size", "key"})
     void invalidUploadNeverWritesStorage(String failure) throws Exception {
@@ -256,7 +288,8 @@ public class ChatCoreDirectoryStorageHttpTest {
         byte[] body = failure.equals("size")  ? new byte[10 * 1024 * 1024 + 1]
                 : failure.equals("signature") ? new byte[] {1, 2, 3}
                                               : PNG;
-        // 실행
+
+        // 각 케이스에서 본문, 미디어 타입, 키 중 검증할 부분을 바꿔 저장 요청을 실행한다.
         var response = request("PUT", "/storage/objects", "chat:storage:write", body,
                 failure.equals("mime") ? "image/jpeg" : "image/png",
                 failure.equals("key") ? "chat-ai/1/arbitrary.png" : OBJECT);
@@ -270,6 +303,7 @@ public class ChatCoreDirectoryStorageHttpTest {
                 "POST", path, scope, body.getBytes(java.nio.charset.StandardCharsets.UTF_8), "application/json", null);
     }
 
+    // 지정된 작업 권한으로 격리 서버에 실제 요청을 전송한다. 객체 키는 필요한 경로에만 넣는다.
     private HttpResponse<String> request(String method, String path, String scope, byte[] body, String type, String key)
             throws Exception {
         long now = Instant.now().getEpochSecond();
@@ -277,6 +311,8 @@ public class ChatCoreDirectoryStorageHttpTest {
                 "service", "translacat-chat", "tokenUse", "chat-core-service", "environment", "Development", "scopes",
                 List.of(scope), "iat", now, "exp", now + 120);
         String token = Jwts.builder().claims(claims).signWith(Keys.hmacShaKeyFor(KEY), Jwts.SIG.HS256).compact();
+
+        // 서비스 자격을 발급한 뒤 요청의 바이트와 선택적 키 헤더를 전달한다.
         var request = HttpRequest.newBuilder(origin.resolve("/internal/v1/chat" + path))
                               .header("Content-Type", type)
                               .header("Authorization", "Bearer " + token)

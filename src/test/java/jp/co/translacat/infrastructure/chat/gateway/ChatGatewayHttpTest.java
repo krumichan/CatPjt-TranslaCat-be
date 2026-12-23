@@ -53,6 +53,7 @@ class ChatGatewayHttpTest {
     private static JWTService jwt;
     private static String origin;
 
+    // 루프백에 모의 업무 서버와 실제 Spring 게이트웨이를 순서대로 시작한다. 게이트웨이 주소를 테스트 요청에 제공한다.
     @BeforeAll
     static void startServers() throws Exception {
         // 준비: 두 실제 HTTP listener 사이에서 전송한다. 현재 계정 저장소와 CHAT 업무 서버만 합성이다.
@@ -61,10 +62,12 @@ class ChatGatewayHttpTest {
         upstreamExecutor = Executors.newCachedThreadPool();
         upstream.setExecutor(upstreamExecutor);
         upstream.createContext("/", exchange -> {
+            // 응답을 돌려주기 전에 수신 본문과 헤더를 보관해 이후 정확한 중계 여부를 비교한다.
             byte[] body = exchange.getRequestBody().readAllBytes();
             RECEIVED.add(new Received(exchange.getRequestMethod(), exchange.getRequestURI().toString(),
                     Map.copyOf(exchange.getRequestHeaders()), body));
             try {
+                // 정상·리다이렉트·시간 초과·업무 오류 케이스에 따라 모의 상류의 응답을 다르게 만든다.
                 String path = exchange.getRequestURI().getPath();
                 int status = 200;
                 byte[] result = "{\"lastReadAt\":null,\"lastReadMessageId\":9223372036854775807}".getBytes(
@@ -105,6 +108,7 @@ class ChatGatewayHttpTest {
         });
         upstream.start();
 
+        // 상류가 실제로 바인딩된 포트를 확인한 뒤 게이트웨이 설정에 그 주소를 넣는다.
         var properties = new LinkedHashMap<String, Object>();
         properties.put("server.address", "127.0.0.1");
         properties.put("server.port", "0");
@@ -134,9 +138,10 @@ class ChatGatewayHttpTest {
         origin = "http://127.0.0.1:" + context.getWebServer().getPort();
     }
 
+    // 요청 수신 기록과 저장소를 초기화해 현재 계정과 이전 테스트 요청을 분리한다.
     @BeforeEach
     void prepareAccount() {
-        // 준비
+        // 이번 케이스의 상류 요청만 집계해야 하므로 먼저 수신 이력을 비운다.
         RECEIVED.clear();
         reset(users);
         var user = User.createLocalUser("gateway@example.invalid", "synthetic", "synthetic", Role.USER, "synthetic-id");
@@ -146,16 +151,20 @@ class ChatGatewayHttpTest {
         when(users.findById(73L)).thenReturn(Optional.of(user));
     }
 
+    // 게이트웨이가 먼저 요청 처리를 멈추게 한 뒤 상류 동작과 테스트 실행기를 정리한다.
     @AfterAll
     static void stopServers() {
         if (context != null)
             context.close();
+
+        // 게이트웨이 컨텍스트 종료 후 모의 상류가 소유한 리스너와 스레드를 해제한다.
         if (upstream != null)
             upstream.stop(0);
         if (upstreamExecutor != null)
             upstreamExecutor.shutdownNow();
     }
 
+    // 일반·관리자 HTTP 경로에서 요청 바이트, 응답, 사용자 자격과 서버 권한의 중계 계약을 검사한다.
     @ParameterizedTest
     @ValueSource(strings = {"/api/v1/chat/rooms/1/read?after=9007199254740993",
                          "/api/v1/users/me/chat-language-settings", "/api/v1/admin/chat/ai/profiles"})
@@ -163,6 +172,7 @@ class ChatGatewayHttpTest {
         // 준비
         if (path.contains("/admin/"))
             users.findByEmail("gateway@example.invalid").orElseThrow().setAuthority(Role.ADMIN);
+        // 경로가 요구하는 역할을 설정한 뒤 같은 계정으로 요청한다.
         String token = jwt.generateAccessToken(73L, "gateway@example.invalid");
         byte[] body = "{\"lastReadMessageId\":9223372036854775807}".getBytes(StandardCharsets.UTF_8);
 
@@ -184,6 +194,8 @@ class ChatGatewayHttpTest {
         assertThat(received.header("X-Role")).isNull();
         assertThat(received.header("Forwarded")).isNull();
         assertThat(received.header("Cookie")).isNull();
+
+        // 응답과 원본 요청이 보존된 것을 확인한 후, 게이트웨이가 새로 발급한 내부 자격의 권한을 검사한다.
         var claims = Jwts.parser()
                              .verifyWith(Keys.hmacShaKeyFor(KEY))
                              .build()
@@ -198,9 +210,10 @@ class ChatGatewayHttpTest {
                 .isEqualTo(60000);
     }
 
+    // multipart 본문과 경계 헤더가 서블릿 파싱 전 원래 바이트 그대로 상류에 전달되는지 확인한다.
     @Test
     void forwardsMultipartBeforeServletParsingWithoutReencoding() throws Exception {
-        // 준비
+        // 경계와 파일 내용을 포함한 고정 본문을 만들어 전송된 바이트와 직접 비교할 수 있게 한다.
         byte[] body =
                 "--synthetic\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sample.png\"\r\nContent-Type: image/png\r\n\r\nsynthetic-bytes\r\n--synthetic--\r\n"
                         .getBytes(StandardCharsets.UTF_8);
@@ -217,10 +230,11 @@ class ChatGatewayHttpTest {
         assertThat(RECEIVED.getFirst().header("Content-Type")).isEqualTo("multipart/form-data; boundary=synthetic");
     }
 
+    // 현재 사용자나 경로 권한이 유효하지 않은 요청은 실제 상류에 도달하기 전에 차단돼야 한다.
     @ParameterizedTest
     @ValueSource(strings = {"missing", "malformed", "wrong-id", "forged-service", "not-admin", "unknown-account"})
     void deniesBeforeUpstreamWhenUserOrServerCredentialIsInvalid(String change) throws Exception {
-        // 준비
+        // 각 케이스에서 계정 상태·권한·요청 자격 중 확인할 입력을 바꾼다.
         String token = jwt.generateAccessToken(change.equals("wrong-id") ? 74L : 73L, "gateway@example.invalid");
         if (change.equals("missing"))
             token = null;
@@ -234,11 +248,12 @@ class ChatGatewayHttpTest {
         var response = send(path, token, new byte[0], "application/json",
                 change.equals("forged-service") ? "Bearer injected" : null);
 
-        // 검증
+        // 클라이언트의 오류 상태를 검증한 뒤 모의 상류 수신 이력이 비어 있는지 확인한다.
         assertThat(response.statusCode()).isEqualTo(change.equals("not-admin") ? 403 : 401);
         assertThat(RECEIVED).isEmpty();
     }
 
+    // 상류 리다이렉트와 전체 응답 시간 초과를 제한하고 업무 오류 본문은 돌려주는지 확인한다.
     @ParameterizedTest
     @ValueSource(strings = {"redirect", "slow", "error", "stall"})
     void containsUpstreamFailuresAndPreservesBusinessError(String scenario) throws Exception {
@@ -246,7 +261,7 @@ class ChatGatewayHttpTest {
         var response = send("/api/v1/chat/" + scenario, jwt.generateAccessToken(73L, "gateway@example.invalid"),
                 new byte[0], "application/json", null);
 
-        // 검증
+        // 상류 실패 유형에 맞는 공개 상태와 본문을 비교하고 Location 헤더가 전달되지 않았는지 확인한다.
         assertThat(response.statusCode()).isEqualTo(switch (scenario) {
             case "redirect" -> 502;
             case "slow", "stall" -> 504;
@@ -261,6 +276,7 @@ class ChatGatewayHttpTest {
         assertThat(response.headers().firstValue("Location")).isEmpty();
     }
 
+    // 격리된 게이트웨이로 합성 HTTP 요청을 보내고 응답을 반환한다. 토큰이 비어 있는 경우 헤더를 생략한다.
     private static HttpResponse<String> send(
             String path, String token, byte[] body, String contentType, String internal) throws Exception {
         var request = HttpRequest.newBuilder(URI.create(origin + path))
@@ -271,6 +287,8 @@ class ChatGatewayHttpTest {
                               .header("Forwarded", "host=evil.invalid")
                               .header("Cookie", "synthetic=secret")
                               .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+
+        // 합성 공통 헤더를 준비한 뒤 케이스별로 지정된 사용자 자격과 내부 헤더만 추가한다.
         if (token != null)
             request.header("Authorization", "Bearer " + token);
         if (internal != null)

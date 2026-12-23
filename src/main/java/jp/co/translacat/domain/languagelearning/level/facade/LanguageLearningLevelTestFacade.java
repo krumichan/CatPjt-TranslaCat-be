@@ -65,10 +65,18 @@ public class LanguageLearningLevelTestFacade {
         return gateway.submit(userId, sessionId, itemId, request);
     }
 
+    /**
+     * 사용자·세션·문항 ID로 녹음 답안을 LL에 제출하고 평가 결과를 반환한다.
+     * 길이는 양의 밀리초 값, 녹음은 최대 10 MiB이며 같은 제출을 재시도할 때는 같은 키를 사용한다.
+     * 입력이나 파일 읽기가 실패하면 {@code LEVEL_TEST_AUDIO_INVALID}로 처리한다.
+     */
     public LevelAudioAnswerResultResponseDto submitAudio(
             Long userId, Long sessionId, Long itemId, MultipartFile audio, Integer durationMs, String key) {
-        if (audio == null || audio.isEmpty() || audio.getSize() > 10 * 1024 * 1024 || durationMs == null
-                || durationMs <= 0 || key == null || key.isBlank()) {
+        // 파일을 메모리로 읽기 전에 크기와 길이·키를 검증해 잘못된 입력이 LL로 넘어가지 않게 한다.
+        if (audio == null || audio.isEmpty()
+                || audio.getSize() > 10 * 1024 * 1024
+                || durationMs == null || durationMs <= 0
+                || key == null || key.isBlank()) {
             throw new BusinessException(
                     "녹음 크기와 길이, 재전송 키를 확인해 주세요.", LanguageLearningErrorCode.LEVEL_TEST_AUDIO_INVALID);
         }

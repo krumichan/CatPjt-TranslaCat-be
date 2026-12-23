@@ -16,6 +16,7 @@ import org.springframework.web.cors.CorsConfigurationSource;
 @Configuration(proxyBeanMethods = false)
 
 public class ChatGatewaySecurity {
+    // CHAT HTTP와 WebSocket 경로를 전용 체인에 연결한다. 빌더 설정 오류는 서버 시작에 전파한다.
     @Bean
     @Order(2)
     SecurityFilterChain chatGatewaySecurityFilterChain(HttpSecurity http, ChatGatewayProperties properties,
@@ -29,6 +30,7 @@ public class ChatGatewaySecurity {
                 .requestCache(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // HTTP는 현재 계정과 역할을 여기서 검사하고, WebSocket 계정 확인은 연결 프레임을 받은 뒤 진행한다.
                 .authorizeHttpRequests(requests
                         -> requests.requestMatchers("/ws/chat", "/ws/chat/**")
                                 .permitAll()
@@ -39,6 +41,7 @@ public class ChatGatewaySecurity {
                 .exceptionHandling(errors
                         -> errors.authenticationEntryPoint((request, response, error) -> response.setStatus(401))
                                 .accessDeniedHandler((request, response, error) -> response.setStatus(403)))
+                // 본문 중계는 AuthorizationFilter 뒤에 배치해 인가 실패 요청이 상류에 전달되지 않게 한다.
                 .addFilterBefore(
                         new ChatGatewayAuthenticationFilter(authenticator), UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(logging, UsernamePasswordAuthenticationFilter.class)

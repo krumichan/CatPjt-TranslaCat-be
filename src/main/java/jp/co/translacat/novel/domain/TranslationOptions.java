@@ -67,10 +67,15 @@ public record TranslationOptions(int requestedChunks, int requestedConcurrency, 
         return new TranslationOptions(0, 2, Strategy.LEGACY, Context.CURRENT, 8192, profileIdentity);
     }
 
+    /**
+     * 계획과 캐시에서 같은 실행 구성을 식별하는 정책 지문을 반환한다.
+     */
     public String fingerprint() {
         String material =
                 String.join("|", VERSION, Integer.toString(requestedChunks), Integer.toString(requestedConcurrency),
                         strategy.name(), context.name(), Integer.toString(maxOutputTokens), profileIdentity);
+
+        // 기본 계약의 기존 지문을 유지한다. 각 비기본 옵션의 버전만 추가해 해당 설정의 결과가 섞이지 않게 한다.
         if (responseShape != ResponseShape.ARRAY_V2)
             material += "|" + responseShape.schemaVersion();
         if (segmentationPolicy != SentenceSegmenter.Policy.LEGACY_V1)

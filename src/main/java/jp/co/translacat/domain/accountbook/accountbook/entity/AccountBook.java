@@ -48,12 +48,19 @@ public class AccountBook extends BaseAuditable {
         return new AccountBook(user, name, category, currency);
     }
 
+    /**
+     * 기존 가계부의 이름·설명·분류를 새 값으로 덮어쓴다.
+     * 가계부 소유권 확인과 변경 트랜잭션은 호출자가 담당한다.
+     */
     public void update(String name, String description, String category) {
         this.name = name;
         this.description = description;
         this.category = category;
     }
 
+    /**
+     * 가계부를 삭제 상태로 전환하고 현재 시각을 삭제 시각으로 남긴다.
+     */
     public void softDelete() {
         this.deleted = true;
         this.deletedAt = LocalDateTime.now();

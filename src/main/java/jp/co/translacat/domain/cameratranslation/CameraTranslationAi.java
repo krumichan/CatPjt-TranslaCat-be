@@ -32,9 +32,10 @@ class CameraTranslationAi {
         this.apiKey = apiKey;
     }
 
-    /** 현재 표현들을 한 번만 번역하며 예산 초과는 호출자에게 전달한다. */
+    /** 표현 요청을 JSON으로 한 번 보내며 요청 기한을 적용한다. 전송 실패는 본문 대신 고정 실패 범주로 돌려준다. */
     TranslationResult translate(TranslationRequest request, Duration timeout) {
         try {
+            // 응답 매핑까지 완료해야 하는 전체 호출에 호출자의 남은 시간 한도를 적용한다.
             return client.post()
                     .uri(baseUrl + "/segments")
                     .header("X-API-KEY", apiKey)
@@ -75,7 +76,7 @@ class CameraTranslationAi {
         }
     }
 
-    // 고정된 범주만 남겨 AI 본문과 전송 오류 메시지의 외부 노출을 막는다.
+    // upstream HTTP 상태 또는 중첩된 타임아웃으로 실패 범주를 선택한다. upstream 오류 본문은 전달하지 않는다.
     private static FailureKind failureKind(RuntimeException failure) {
         if (failure instanceof WebClientResponseException response) {
             int code = response.getStatusCode().value();
@@ -85,6 +86,7 @@ class CameraTranslationAi {
                 default -> FailureKind.UNAVAILABLE;
             };
         }
+        // HTTP 상태가 없으면 Reactor 등이 감싼 원인을 따라 클라이언트 시간 초과인지 확인한다.
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause instanceof TimeoutException || cause instanceof io.netty.handler.timeout.TimeoutException) {
                 return FailureKind.TIMEOUT;

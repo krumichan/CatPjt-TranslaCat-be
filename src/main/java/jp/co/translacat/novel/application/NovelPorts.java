@@ -41,6 +41,11 @@ public final class NovelPorts {
                 jp.co.translacat.novel.domain.TranslationOptions.ResponseShape shape) {
             return translate(traceId, callId, items, context, glossary, remainingMillis);
         }
+        /**
+         * 기본 구현의 어노테이션 지원 여부를 확인한 뒤 번역하고 지정된 결과 검사를 수행한다.
+         * @return 입력 목록에 대해 검증된 번역 결과
+         * @throws jp.co.translacat.novel.domain.NovelProblem 기본 구현에서 지원하지 않는 읽기 표기 정책인 경우
+         */
         default Translation translate(String traceId, String callId, List<SourceEpisode.Segment> items,
                 List<String> context, Map<String, String> glossary, long remainingMillis,
                 jp.co.translacat.novel.domain.TranslationOptions.ResponseShape shape,
@@ -50,6 +55,7 @@ public final class NovelPorts {
                     && items.stream().anyMatch(item -> !item.rubyTokens().isEmpty())) {
                 throw new jp.co.translacat.novel.domain.NovelProblem("AI_ANNOTATION_POLICY_UNSUPPORTED", 503);
             }
+            // 유료 요청을 하기 전에 지원 가능한 형식인지 확인한 후, 반환 직전 요청한 품질 정책을 적용한다.
             var translated = translate(traceId, callId, items, context, glossary, remainingMillis, shape);
             jp.co.translacat.novel.domain.TranslationContentGuard.validate(items, translated.items(), validation);
             return translated;

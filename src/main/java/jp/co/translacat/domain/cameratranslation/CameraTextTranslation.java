@@ -52,10 +52,11 @@ class CameraTextTranslation {
         }
     }
 
-    // 응답의 표현 ID로 대조하므로 모델 순서가 바뀌어도 화면에 뒤섞이지 않는다.
+    // 같은 요청 ID의 응답을 표현 ID로 대조하고 원래 요청 순서로 반환한다. 누락·중복·형식 오류는 해당 표현만 실패 처리한다.
     private static TranslationResult normalize(TranslationRequest request, TranslationResult upstream) {
         var first = new HashMap<String, SegmentResult>();
         var duplicate = new HashSet<String>();
+        // 요청에 속하는 응답만 색인화하고 처음 발견한 값과 중복 표시를 분리한다.
         if (upstream != null && request.requestId().equals(upstream.requestId()) && upstream.segments() != null) {
             for (SegmentResult segment : upstream.segments()) {
                 if (segment != null && segment.id() != null && first.putIfAbsent(segment.id(), segment) != null) {
@@ -64,14 +65,19 @@ class CameraTextTranslation {
             }
         }
 
+        // 검색 결과를 직접 순회하면 모델 순서가 사용자 화면에 반영되므로 요청 표현의 순서로 조립한다.
         List<SegmentResult> result = request.segments().stream().map(segment -> {
             String id = segment.id();
             if (duplicate.contains(id)) {
                 return invalid(id);
             }
+            // 중복을 제외한 뒤 상태별로 번역 본문과 오류 코드 조합이 계약에 맞는지 검사한다.
             var item = first.get(id);
-            if (item != null && item.status() == SegmentStatus.TRANSLATED && item.translatedText() != null
-                    && !item.translatedText().isBlank() && item.translatedText().length() <= 10_000
+            if (item != null
+                    && item.status() == SegmentStatus.TRANSLATED
+                    && item.translatedText() != null
+                    && !item.translatedText().isBlank()
+                    && item.translatedText().length() <= 10_000
                     && item.errorCode() == null) {
                 return item;
             }
@@ -89,8 +95,9 @@ class CameraTextTranslation {
         return new SegmentResult(id, SegmentStatus.FAILED, null, "INVALID_MODEL_OUTPUT");
     }
 
-    // 만료한 선두 구간을 제거하고 현재 계정의 메모리 내 호출량을 예약한다.
+    // 동기화된 메모리 창에서 사용자 호출 한 건을 예약한다. 한도를 넘으면 다음 시작까지 남은 초를 전달한다.
     private synchronized void reserve(long owner, long now) {
+        // 새 사용자를 확인하기 전에 만료한 창부터 비워 오래된 항목이 전체 용량을 점유하지 않게 한다.
         var iterator = windows.entrySet().iterator();
         while (iterator.hasNext()) {
             var entry = iterator.next();
@@ -108,6 +115,8 @@ class CameraTextTranslation {
             windows.put(owner, new Window(now + WINDOW_MILLIS, 1));
             return;
         }
+
+        // 기존 창의 시작 기준은 보존하고 가능한 경우에만 호출 수를 증가시킨다.
         if (prior.calls() >= MAX_CALLS_PER_WINDOW) {
             int seconds = Math.max(1, (int) ((prior.expiresAt() - now + 999) / 1_000));
             throw new CameraTranslationProblem(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", seconds);

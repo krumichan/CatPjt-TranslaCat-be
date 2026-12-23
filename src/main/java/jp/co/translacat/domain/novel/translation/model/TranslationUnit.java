@@ -23,9 +23,16 @@ public class TranslationUnit implements Translatable {
         return "ko".equals(targetLanguage) ? ko : translatedText;
     }
 
+    /**
+     * 언어별 응답에 사용할 번역 단위의 사본을 만든다.
+     * @param targetLanguage 표시할 대상 언어. 지원되는 언어 코드는 공통 정책으로 정규화한다.
+     * @param translatedText 한국어 이외의 표시 언어에서 반환할 번역
+     * @return 원문과 일본어 표시를 보존하고 목표 언어를 적용한 새 단위
+     */
     public TranslationUnit forTarget(String targetLanguage, String translatedText) {
         String target = jp.co.translacat.novel.domain.NovelTargetLanguage.normalize(targetLanguage);
-        // 표시용 사본만 바꾼다. 기존 한국어 DB/수집 문맥을 영어 값으로 덮어쓰지 않는다.
+
+        // 대상 언어를 확정한 다음 새 응답 단위에 필요한 번역 필드만 복사한다.
         TranslationUnit copy = new TranslationUnit(rawJa, ja, "ko".equals(target) ? ko : null);
         copy.targetLanguage = target;
         copy.translatedText = translatedText;

@@ -29,6 +29,7 @@ class WritingPreparationControllerTest {
     private final ObjectMapper json = new ObjectMapper();
     private final LanguageLearningWritingClient client = mock(LanguageLearningWritingClient.class);
 
+    // 준비 접수의 소유자가 로그인 계정이고 JSON 입력이 그대로 한 번 전달되는지 확인한다.
     @Test
     void preparationUsesAuthenticatedPrincipalAndOriginalRequestBody() throws Exception {
         // 준비: 임의 userId 쿼리는 인증 소유자를 대신할 수 없다.
@@ -50,6 +51,7 @@ class WritingPreparationControllerTest {
         verifyNoMoreInteractions(client);
     }
 
+    // 작성 준비 상태 조회와 문항 교체는 같은 계정으로 각각 동작하고 준비 시작을 호출하지 않아야 한다.
     @Test
     void getAndReplacementUseOwnerAndDoNotInvokePreparationStart() throws Exception {
         // 준비
@@ -69,11 +71,13 @@ class WritingPreparationControllerTest {
                 .andExpect(jsonPath("$.body.planRevision").value(3));
 
         // 검증
+        // LL에 전달된 실제 동작 둘을 확인해 상태 조회가 뜻하지 않게 준비 시작으로 바뀌지 않는지 확인한다.
         verify(client).writingPreparationGet(101L, "prep-1");
         verify(client).writingPlanReplacement(101L, -99L, body);
         verifyNoMoreInteractions(client);
     }
 
+    // 계정 인증이 없으면 조회·접수·교체가 모두 거절되고 Writing 클라이언트도 호출되지 않아야 한다.
     @Test
     void missingAuthenticationDoesNotReachAnyWritingOperation() throws Exception {
         // 준비
@@ -95,6 +99,7 @@ class WritingPreparationControllerTest {
         verifyNoInteractions(client);
     }
 
+    // 준비 조회의 404, 교체 충돌 409, 서비스 비활성화 503과 각 오류 코드가 유지되는지 확인한다.
     @Test
     void keepsNotFoundConflictAndUnavailableAsFailures() throws Exception {
         // 준비
@@ -115,6 +120,8 @@ class WritingPreparationControllerTest {
                             .content("{}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.body.errorCode").value("WRITING_PREPARATION_CONFLICT"));
+
+        // 원격 응답의 오류를 확인한 뒤 원격 클라이언트가 등록되지 않은 구성도 따로 검사한다.
         mvc(101L, false)
                 .perform(get("/api/v1/language-learning/writing/curated/preparations/prep-1"))
                 .andExpect(status().isServiceUnavailable())
@@ -122,6 +129,7 @@ class WritingPreparationControllerTest {
         verify(client, never()).writingPreparationStart(anyLong(), any());
     }
 
+    // QA 설정을 생략하거나 끄면 두 컨트롤러가 등록되지 않고 명시적으로 켠 경우에만 등록되는지 검사한다.
     @Test
     void preparationAndReplacementControllersKeepExplicitQaGate() {
         // 준비: 프로퍼티를 생략하거나 false로 두면 두 경로 자체가 등록되지 않는다.
@@ -144,10 +152,13 @@ class WritingPreparationControllerTest {
         });
     }
 
+    // 지정된 계정과 연결 상태를 재현하는 단독 MVC 테스트를 구성한다. 계정 ID가 없으면 인증 주체를 제공하지 않는다.
     private MockMvc mvc(Long userId, boolean connected) {
         var user = mock(User.class);
         when(user.getId()).thenReturn(userId);
         var principal = userId == null ? null : new UserPrincipal(user);
+
+        // 인증 주체를 먼저 정하고 연결 여부에 따라 클라이언트를 공급해 인증 오류와 비활성화 오류를 독립적으로 재현한다.
         var beans = new StaticListableBeanFactory();
         if (connected)
             beans.addBean("client", client);

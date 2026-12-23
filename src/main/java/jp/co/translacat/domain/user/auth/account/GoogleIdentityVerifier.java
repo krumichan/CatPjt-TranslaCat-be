@@ -23,19 +23,31 @@ public class GoogleIdentityVerifier {
                                 .build();
     }
 
+    /**
+     * Google 라이브러리로 토큰의 서명과 목표 앱을 검증하고 연결에 필요한 검증된 식별 정보만 전달한다.
+     * @param idToken Google에서 받은 ID 토큰 원문
+     * @return subject, 검증된 이메일과 전달된 이름·nonce
+     * @throws AuthException 서명·발급 조건·필수 클레임 검사가 실패하거나 검증할 수 없는 경우
+     */
     public Identity verify(String idToken) {
         // 서명, 대상 앱, 발급자와 만료 검증은 Google 라이브러리에 위임한다.
         if (idToken == null || idToken.isBlank() || idToken.length() > 16384) {
             throw invalidToken();
         }
+
         try {
             var verified = verifier.verify(idToken);
             if (verified == null) {
                 throw invalidToken();
             }
+
+        // 토큰 검증에 통과한 뒤에도 이메일이 검증됐고 계정 식별 정보가 있는지 별도로 확인한다.
             var payload = verified.getPayload();
-            if (!Boolean.TRUE.equals(payload.getEmailVerified()) || payload.getSubject() == null
-                    || payload.getSubject().isBlank() || payload.getEmail() == null || payload.getEmail().isBlank()) {
+            if (!Boolean.TRUE.equals(payload.getEmailVerified())
+                    || payload.getSubject() == null
+                    || payload.getSubject().isBlank()
+                    || payload.getEmail() == null
+                    || payload.getEmail().isBlank()) {
                 throw invalidToken();
             }
 

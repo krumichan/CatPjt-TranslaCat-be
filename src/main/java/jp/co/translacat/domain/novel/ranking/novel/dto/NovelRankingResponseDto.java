@@ -19,6 +19,9 @@ public class NovelRankingResponseDto {
     private TranslationUnit status;
     private TranslationUnit synopsis;
 
+    /**
+     * 수집된 작품의 순위·식별자·언어별 표시와 단편 여부를 순위 응답으로 복사한다.
+     */
     public static NovelRankingResponseDto of(NovelContext novelRank) {
         NovelRankingResponseDto result = new NovelRankingResponseDto();
         result.rank = novelRank.getRank();

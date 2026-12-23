@@ -40,6 +40,10 @@ public class LanguageLearningKeywordFacade {
         return keywords.getKeywords(userId, uiLocale);
     }
 
+    /**
+     * 사용자 설정의 활성 시간대에 해당하는 오늘의 유효 키워드 후보를 반환한다.
+     * 설정 조회가 예약된 변경을 승격할 수 있으므로 호출 시점의 학습일을 그 결과에서 계산한다.
+     */
     public EffectiveKeywordsResponseDto getEffectiveKeywords(Long userId) {
         // 설정 조회가 승격한 활성 시간대로 오늘을 결정한다. 예약 시간대와 클라이언트 날짜는 사용하지 않는다.
         var setting = settings.get(userId);

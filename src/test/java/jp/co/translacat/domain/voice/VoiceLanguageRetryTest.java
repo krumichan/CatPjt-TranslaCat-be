@@ -32,6 +32,7 @@ class VoiceLanguageRetryTest {
         var sessions = mock(VoiceSessionRepository.class);
         when(sessions.findOwnedForUpdate("voice", 1L)).thenReturn(Optional.of(session));
         var segment = mock(VoiceSegment.class);
+        when(segment.getSession()).thenReturn(session);
         when(segments.findBySession_IdAndChannelAndUtteranceSequence("voice", VoiceChannel.REMOTE, 1))
                 .thenReturn(Optional.of(segment));
         var mapper = new ObjectMapper();
@@ -163,8 +164,36 @@ class VoiceLanguageRetryTest {
                         error -> assertThat(error.getErrorCode()).isEqualTo(VoiceErrorCode.RETRY_LANGUAGE_UNAVAILABLE));
     }
 
+    @Test
+    void mixedAutomaticTranscriptKeepsAutomaticLanguageOnRetry() {
+        // 준비: 여러 언어가 섞일 수 있는 실시간 자막 세션이다.
+        var segment = retryableSegment();
+        when(segment.getSession().getPolicySnapshot()).thenReturn("{\"processingMode\":\"LIVE\"}");
+        when(segment.getSession().getSourceLanguageMode()).thenReturn(VoiceSourceLanguageMode.AUTO);
+        when(segment.getDetectedLanguage()).thenReturn("ja");
+
+        // 실행 및 검증: 대표 언어가 있어도 혼용 원문 전체를 자동 감지로 다시 보낸다.
+        assertThat(retry.prepare(1L, "voice", 2L).sourceLanguage()).isEqualTo("auto");
+    }
+
+    @Test
+    void freeSessionCannotRetryThroughCloudTranslation() {
+        // 준비: 재시도 가능한 발화가 무료 처리 세션에 속한다.
+        var segment = retryableSegment();
+        when(segment.getSession().getPolicySnapshot()).thenReturn("{\"processingMode\":\"FREE\"}");
+
+        // 실행 및 검증: 클라우드 번역 문맥을 만들기 전에 무료 모드 경계에서 거절한다.
+        assertThatThrownBy(() -> retry.prepare(1L, "voice", 2L))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo(VoiceErrorCode.FREE_ACTION_UNAVAILABLE));
+    }
+
+    // 처리 모드가 저장되기 전에 만들어진 세션의 번역 실패 발화를 준비한다.
     private VoiceSegment retryableSegment() {
+        var session = mock(VoiceSession.class);
+        when(session.getPolicySnapshot()).thenReturn("{}");
         var segment = mock(VoiceSegment.class);
+        when(segment.getSession()).thenReturn(session);
         when(segment.getStatus()).thenReturn(VoiceSegmentStatus.TRANSLATION_FAILED);
         when(segment.getSourceText()).thenReturn("A transcript");
         when(segment.getTargetLanguage()).thenReturn("ko");

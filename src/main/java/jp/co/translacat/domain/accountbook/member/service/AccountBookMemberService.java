@@ -32,11 +32,16 @@ public class AccountBookMemberService {
                 .toList();
     }
 
+    /**
+     * 가계부 소유자가 대상 공개 ID의 계정을 멤버로 직접 등록한다.
+     * 기존 삭제 관계는 복원하고 활성 관계 또는 자기 자신에 대한 요청은 거절한다.
+     */
     @Transactional
     public AccountBookMemberResponseDto inviteMember(
             Long accountBookId, AccountBookMemberInviteRequestDto request, Long ownerUserId) {
         AccountBook accountBook = accountBookAccessService.getOwnerAccountBook(accountBookId, ownerUserId);
 
+        // 소유자 확인을 마친 뒤 공개 ID로 대상을 찾고 자기 자신에 대한 요청을 거절한다.
         User invitedUser = userService.findByPublicId(request.publicId());
 
         if (invitedUser == null) {
@@ -47,6 +52,7 @@ public class AccountBookMemberService {
             throw new IllegalArgumentException("자기 자신은 초대할 수 없습니다.");
         }
 
+        // 같은 사용자와 가계부의 기존 관계를 먼저 찾아 기존 행 복원과 신규 저장을 분리한다.
         Optional<AccountBookMember> existingMember =
                 accountBookMemberRepository.findByAccountBook_IdAndUser_Id(accountBookId, invitedUser.getId());
 
@@ -62,11 +68,17 @@ public class AccountBookMemberService {
             return AccountBookMemberResponseDto.from(member);
         }
 
+
+        // 복원할 행이 없는 경우에만 새로운 멤버 행을 등록한다.
         AccountBookMember member = AccountBookMember.createMember(accountBook, invitedUser);
 
         return AccountBookMemberResponseDto.from(accountBookMemberRepository.save(member));
     }
 
+    /**
+     * 활성 멤버가 자신의 가계부 멤버십을 삭제하면 true를 반환한다.
+     * 소유자는 이 경로로 나갈 수 없으며 조회 조건을 충족하는 멤버십이 없으면 예외가 발생한다.
+     */
     @Transactional
     public boolean leaveAccountBook(Long accountBookId, Long userId) {
         AccountBookMember member =
@@ -74,15 +86,21 @@ public class AccountBookMemberService {
                         .filter(accountBookMember -> !accountBookMember.isOwner())
                         .orElseThrow(() -> new IllegalArgumentException("나갈 수 있는 멤버를 찾을 수 없습니다."));
 
+        // 호출자의 활성 멤버십을 읽어 소유자가 아님을 확인한 뒤 탈퇴를 표시한다.
         member.delete();
 
         return true;
     }
 
+    /**
+     * 가계부 소유자가 삭제되지 않은 일반 멤버를 제외하고 true를 반환한다.
+     * 소유자나 삭제된 관계를 대상으로 하면 멤버 조회 오류를 반환한다.
+     */
     @Transactional
     public boolean removeMember(Long accountBookId, Long targetUserId, Long ownerUserId) {
         accountBookAccessService.getOwnerAccountBook(accountBookId, ownerUserId);
 
+        // 삭제 대상을 찾기 전에 호출자 관리 권한을 확인하고 소유자나 이미 제거된 멤버를 필터링한다.
         AccountBookMember member =
                 accountBookMemberRepository.findByAccountBook_IdAndUser_Id(accountBookId, targetUserId)
                         .filter(accountBookMember -> !accountBookMember.isOwner())

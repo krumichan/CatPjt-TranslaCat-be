@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.languagelearning.practice.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jp.co.translacat.domain.languagelearning.common.enums.PracticeDomain;
 import jp.co.translacat.domain.languagelearning.practice.dto.request.PracticeAnswerSubmitRequestDto;
 import jp.co.translacat.domain.languagelearning.practice.dto.response.PracticeAnswerResultResponseDto;
@@ -35,6 +36,11 @@ public class PracticeFacade {
 
     public List<PracticeModeAvailabilityResponseDto> availability(Long userId) {
         return gateway.availability(userId);
+    }
+
+    /** 조회 또는 보조 작업을 기존 연습 게이트웨이로 전달한다. */
+    public JsonNode readingStudy(Long userId, Long setId, Long questionId, PracticeGateway.ReadingStudyAction action) {
+        return gateway.readingStudy(userId, setId, questionId, action);
     }
 
     public PracticeAnswerResultResponseDto submit(

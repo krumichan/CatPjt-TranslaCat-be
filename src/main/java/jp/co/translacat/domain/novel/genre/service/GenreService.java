@@ -43,8 +43,15 @@ public class GenreService {
                                              name)));
     }
 
+    /**
+     * 해당 플랫폼에 등록된 장르 목록을 조회해 응답 DTO로 반환한다.
+     * @param platformCode 장르 원본을 구분하는 플랫폼 코드
+     * @return 플랫폼의 장르 목록
+     */
     public List<GenreResponseDto> list(PlatformCode platformCode) {
         Platform platform = platformService.getPlatformByCode(platformCode);
+
+        // 플랫폼 코드를 저장소의 플랫폼 ID로 확인한 뒤 같은 플랫폼의 장르만 조회한다.
         List<Genre> genres = genreRepository.findAllByPlatformId(platform.getId());
         return genres.stream().map(GenreResponseDto::of).toList();
     }

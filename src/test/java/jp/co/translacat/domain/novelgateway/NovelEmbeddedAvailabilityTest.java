@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class NovelEmbeddedAvailabilityTest {
+    // 별도 활성화 설정 없이 본문 읽기에 접근할 수 있으며 번역·음성 작업을 미리 시작하지 않아야 한다.
     @Test
     void embeddedReaderWorksWithoutFeatureFlagAndDoesNotStartTranslationOrAudio() {
         // 준비: 같은 JVM의 실제 facade를 사용하며 원문 조회만 합성한다.
@@ -25,6 +26,8 @@ class NovelEmbeddedAvailabilityTest {
         var audio = mock(NovelAudioService.class);
         var catalog = mock(CatalogFacade.class);
         var key = new EpisodeKey("syosyetu", "n123ab", "1");
+
+        // 실제 분절기를 사용해 원문 준비 상태를 만들고, 유료 작업은 대역으로 감시한다.
         var source = new SentenceSegmenter().segment(key, "題", List.of("猫が歩いた。"), null, null);
         when(query.reader(key, 73L)).thenReturn(ReaderSnapshot.of(key, source, null));
         var embedded = new NovelEmbeddedService(new NovelFacade(query, commands, audio), catalog, new ObjectMapper());

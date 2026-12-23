@@ -57,9 +57,11 @@ public class VoiceTranslationRetryCommandService {
 
         // 읽기는 원문 스냅샷에서 재생성한다. 일본어 분석에 실패하면 유효한 기존 읽기를 살린다.
         AiVoiceModelResponse model = response.model();
+        String readingLanguage = "auto".equals(context.sourceLanguage())
+                ? segment.getDetectedLanguage() : context.sourceLanguage();
         String readingTokens =
-                writeJson(sourceReadingService.forLanguage(context.sourceText(), context.sourceLanguage()));
-        if ("ja".equals(context.sourceLanguage())) {
+                writeJson(sourceReadingService.forLanguage(context.sourceText(), readingLanguage));
+        if ("ja".equals(readingLanguage)) {
             // 일시적인 Sudachi 실패가 이전 확정 원문의 유효한 읽기까지 지우지 않게 한다.
             readingTokens = sourceReadingService.preserveStoredWhenGenerationFails(
                     readingTokens, segment.getSourceReadingTokens(), segment.getSourceText());

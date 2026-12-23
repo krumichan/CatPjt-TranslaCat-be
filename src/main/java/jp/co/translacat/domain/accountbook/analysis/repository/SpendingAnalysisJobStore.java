@@ -50,6 +50,8 @@ public class SpendingAnalysisJobStore {
                         (account_book_id, requested_by, period_start, period_end_exclusive, status, request_json, lease_until)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
+
+            // INSERT 열 순서에 맞춰 가계부·요청자·기간·상태·리스 값을 바인딩한다. 반환할 작업 ID는 DB가 발급한다.
             statement.setLong(1, bookId);
             statement.setLong(2, userId);
             statement.setObject(3, range.start());

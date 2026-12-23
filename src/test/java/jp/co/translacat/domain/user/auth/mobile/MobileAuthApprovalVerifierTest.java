@@ -25,6 +25,7 @@ class MobileAuthApprovalVerifierTest {
     private static final String VECTOR = "81e5001286c1b1ba31f5f805ff96b6d17f7fdd7d1ebbc366cbb3e36e9acf25bf";
     private final Clock clock = Clock.fixed(Instant.ofEpochSecond(1800000000), ZoneOffset.UTC);
 
+    // 고정 합성 벡터가 독립 구현의 결과 및 BE 승인 검증과 일치하는지 확인한다.
     @Test
     void fixed_protocol_matches_independently_calculated_hmac_vector() throws Exception {
         // 준비: 공개 합성 벡터는 .NET HMACSHA256으로 독립 계산한 값이다.
@@ -35,6 +36,7 @@ class MobileAuthApprovalVerifierTest {
         assertThatCode(() -> verifier.verify(ID, "Bearer " + TOKEN, TIMESTAMP, VECTOR)).doesNotThrowAnyException();
     }
 
+    // 승인이 없거나 승인 대상·토큰·서명이 달라지면 동일한 공개 오류를 돌려주는지 검증한다.
     @Test
     void stolen_access_alone_or_changed_request_token_or_signature_cannot_authorize() {
         // 준비
@@ -48,6 +50,7 @@ class MobileAuthApprovalVerifierTest {
         rejected(() -> verifier.verify(ID, "Bearer " + TOKEN, TIMESTAMP, VECTOR.toUpperCase()));
     }
 
+    // 서버 시각 앞뒤 60초 경계를 허용하고 경계 밖 및 비정규 시각을 거부하는지 검증한다.
     @Test
     void signed_timestamps_are_bounded_to_sixty_seconds_in_both_directions() throws Exception {
         // 준비
@@ -60,6 +63,8 @@ class MobileAuthApprovalVerifierTest {
             assertThatCode(() -> verifier.verify(ID, "Bearer " + TOKEN, timestamp, signature))
                     .doesNotThrowAnyException();
         }
+
+        // 서명 자체가 일치하는 요청으로 검사해 시간 범위 초과가 거부 사유가 되게 한다.
         for (long offset : new long[] {-61, 61}) {
             String timestamp = Long.toString(1800000000 + offset);
             String signature = sign(ID, TOKEN, timestamp);
@@ -69,6 +74,7 @@ class MobileAuthApprovalVerifierTest {
         rejected(() -> verifier.verify(ID, "Bearer " + TOKEN, "99999999999999999999999999", VECTOR));
     }
 
+    // 승인 전용 키가 없거나 부적합해도 객체는 생성되며 승인 호출은 설정 오류로 종료되는지 검증한다.
     @Test
     void absent_blank_or_short_dedicated_secret_fails_closed_without_affecting_bean_creation() {
         // 실행·검증: 운영 키를 코드에 만들거나 일반 로그인 기동을 중단하지 않는다.
@@ -83,6 +89,7 @@ class MobileAuthApprovalVerifierTest {
         }
     }
 
+    // 입력 형식 오류의 응답을 통일하고 ASCII 밖 문자가 있는 시험 키는 UTF-8 바이트로 해석하는지 검증한다.
     @Test
     void malformed_headers_are_generic_failures_and_unicode_key_uses_utf8_bytes() throws Exception {
         // 준비: raw 문자열을 Base64 decode/trim하지 않는 UTF-8 key 계약도 검증한다.
@@ -95,11 +102,14 @@ class MobileAuthApprovalVerifierTest {
         rejected(() -> verifier.verify(ID, TOKEN, TIMESTAMP, VECTOR));
         rejected(() -> verifier.verify(ID, "Bearer ", TIMESTAMP, VECTOR));
         rejected(() -> verifier.verify(ID, "Bearer " + TOKEN + " ", TIMESTAMP, VECTOR));
+
+        // 정상 형식의 별도 요청을 마지막에 보내 키 인코딩 검사를 형식 오류 사례와 분리한다.
         String unicodeSignature = sign(unicodeKey, ID, TOKEN, TIMESTAMP);
         assertThatCode(() -> unicode.verify(ID, "Bearer " + TOKEN, TIMESTAMP, unicodeSignature))
                 .doesNotThrowAnyException();
     }
 
+    // 승인 검증 동작의 공개 오류가 401로 통일되고 요청 값이 메시지에 포함되지 않는지 확인한다.
     private void rejected(org.assertj.core.api.ThrowableAssert.ThrowingCallable action) {
         assertThatThrownBy(action).isInstanceOfSatisfying(AuthException.class, failure -> {
             assertThat(failure.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED);
@@ -108,10 +118,12 @@ class MobileAuthApprovalVerifierTest {
         });
     }
 
+    // 고정 테스트 키로 승인 케이스에 쓸 합성 서명 문자열을 반환한다.
     static String sign(String requestId, String token, String timestamp) throws Exception {
         return sign(KEY, requestId, token, timestamp);
     }
 
+    // 지정한 테스트 키와 승인 입력을 사용해 검증 벡터를 계산한다.
     private static String sign(String key, String requestId, String token, String timestamp) throws Exception {
         String hash = HexFormat.of().formatHex(
                 MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8)));

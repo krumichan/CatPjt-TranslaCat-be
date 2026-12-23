@@ -45,6 +45,7 @@ class WebAiSecurityTest {
         reset(client);
     }
 
+    // 계정 인증이 필요한 목록·연결 경로가 익명과 계획 토큰 모두를 거부하는지 확인한다.
     @Test
     void anonymousAndCapabilityCannotManagePlans() throws Exception {
         // 준비 / 실행
@@ -58,9 +59,10 @@ class WebAiSecurityTest {
         verifyNoInteractions(client);
     }
 
+    // 계획 토큰을 받도록 허용된 HTTP 메서드와 URL의 범위가 유지되는지 확인한다.
     @Test
     void externalCapabilityDoesNotAuthenticateArbitraryExternalOrWrongMethodRoutes() throws Exception {
-        // 준비 / 실행
+        // 동일 토큰으로 먼저 허용되지 않은 메서드를 사용하고 이어서 미등록 경로를 호출한다.
         mvc.perform(get(ROOT + "/external/prompt").header("Authorization", "Bearer " + CAPABILITY))
                 .andExpect(status().isUnauthorized());
         mvc.perform(post(ROOT + "/external/other")
@@ -73,6 +75,7 @@ class WebAiSecurityTest {
         verifyNoInteractions(client);
     }
 
+    // 허용된 외부 프롬프트 요청이 계획 토큰과 함께 한 번 전달되고 응답을 저장하지 않도록 표시하는지 확인한다.
     @Test
     void externalPromptUsesCapabilityWithoutAccountJwt() throws Exception {
         // 준비
@@ -87,14 +90,15 @@ class WebAiSecurityTest {
                 .andExpect(jsonPath("$.body.id").value("run-1"))
                 .andExpect(header().string("Cache-Control", "no-store"));
 
-        // 검증
+        // HTTP 성공 이후 LL 대역에 동일 계획 토큰이 한 번만 전달됐음을 검사한다.
         verify(client).externalPrompt(eq(CAPABILITY), any());
         verifyNoMoreInteractions(client);
     }
 
+    // 누락·형식 오류인 토큰은 모두 같은 오류를 내고 원격 쓰기나 조회에 도달하지 않아야 한다.
     @Test
     void missingOrMalformedCapabilityIsUnauthorizedWithoutNetworkCall() throws Exception {
-        // 준비 / 실행
+        // 결과 접수에는 토큰을 빼고 프롬프트 요청에는 짧은 토큰을 넣어 각각의 거부 응답을 확인한다.
         mvc.perform(post(ROOT + "/external/results").contentType("application/json").content("{}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.body.errorCode").value("WEB_AI_TOKEN_INVALID"));
@@ -108,9 +112,10 @@ class WebAiSecurityTest {
         verifyNoInteractions(client);
     }
 
+    // 계획 폐기와 내부 연결 인증 실패를 공개 오류 상태에서 구분하는지 확인한다.
     @Test
     void revokedCapabilityKeeps401WhileInternalAuthFailureBecomes502() throws Exception {
-        // 준비
+        // LL 대역이 동일 요청에서 계획 폐기 응답을 먼저, 내부 인증 실패 응답을 다음에 내도록 설정한다.
         when(client.externalPrompt(eq(CAPABILITY), any()))
                 .thenThrow(new LanguageLearningServiceException(
                         HttpStatus.UNAUTHORIZED, "WEB_AI_TOKEN_REVOKED", "연결이 해제되었습니다."))
@@ -132,6 +137,7 @@ class WebAiSecurityTest {
                 .andExpect(jsonPath("$.body.errorCode").value("LL_INTERNAL_AUTH_FAILED"));
     }
 
+    // 로그인 계정 ID가 요청의 userId보다 우선하고 같은 계정으로 원격 조회되는지 확인한다.
     @Test
     void accountOwnerComesFromPrincipalAndCannotBeReplacedInQuery() throws Exception {
         // 준비
@@ -140,7 +146,7 @@ class WebAiSecurityTest {
         when(client.plans(123L)).thenReturn(json.readTree("{\"plans\":[]}"));
         var auth = new UsernamePasswordAuthenticationToken(principal, null, List.of());
 
-        // 실행
+        // 인증 객체와 다른 사용자 ID를 쿼리에 넣어 원격 조회에 쿼리 값이 쓰이지 않는지 검사한다.
         mvc.perform(get(ROOT + "/plans").param("userId", "999").with(authentication(auth)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.body.plans").isArray());
@@ -150,9 +156,10 @@ class WebAiSecurityTest {
         verifyNoMoreInteractions(client);
     }
 
+    // LL에서 이용할 수 없는 계정으로 판정하면 기존 403과 학습자 오류 코드가 보존되는지 확인한다.
     @Test
     void disabledLearnerDenialIsNotAnInternalAuthenticationFailure() throws Exception {
-        // 준비
+        // 유효한 계획 토큰에 대한 LL 대역의 응답을 학습자 이용 불가 403으로 고정한다.
         when(client.externalPrompt(eq(CAPABILITY), any()))
                 .thenThrow(new LanguageLearningServiceException(
                         HttpStatus.FORBIDDEN, "LEARNER_UNAVAILABLE", "이 학습자는 현재 이용할 수 없습니다."));

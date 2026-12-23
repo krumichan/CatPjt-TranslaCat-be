@@ -38,12 +38,15 @@ class SpendingAnalysisSnapshotTest {
     User owner;
     AccountBook book;
 
+    // 각 테스트에 격리된 가계부와 소유자 멤버를 등록해 거래를 같은 권한 범위에서 조회하도록 준비한다.
     @BeforeEach
     void fixture() {
         // 준비: 운영 데이터와 무관한 테스트 소유자·통화·가계부를 만든다.
         owner = User.createLocalUser(UUID.randomUUID() + "@test.local", "password", "analysis", Role.USER,
                 UUID.randomUUID().toString().substring(0, 10));
         entities.persist(owner);
+
+        // 계정을 먼저 저장한 다음 통화와 가계부를 저장하고, 이 행들을 토대로 소유자 멤버십을 추가한다.
         var currency = Currency.create("JPY", "Japanese Yen", "Y", 0, false);
         entities.persist(currency);
         book = AccountBook.create(owner, currency, "Analysis", "Personal");
@@ -51,6 +54,7 @@ class SpendingAnalysisSnapshotTest {
         entities.persist(AccountBookMember.createOwner(book, owner));
     }
 
+    // 윤일의 지출은 2월에 포함하고 다른 달 지출과 같은 달 수입을 분리하는지 확인한다.
     @Test
     void monthlyPeriodIncludesLeapDayAndExcludesIncomeAndOtherPeriods() {
         // 준비
@@ -77,6 +81,7 @@ class SpendingAnalysisSnapshotTest {
         });
     }
 
+    // 직전·다음 연도의 지출을 제외하고 해당 연도 12개월의 지출을 보존하는지 확인한다.
     @Test
     void annualPeriodHasRealYearBoundariesAndSamplesAcrossMonths() {
         // 준비
@@ -99,6 +104,7 @@ class SpendingAnalysisSnapshotTest {
         assertThat(snapshot.input().previousPeriod().isComparable()).isTrue();
     }
 
+    // 이번 기간 합계가 같아도 메모나 비교 기간 금액이 바뀌면 분석 지문이 바뀌어야 한다.
     @Test
     void fingerprintDetectsMemoAndPreviousAggregateChangesWithoutChangingCurrentTotals() {
         // 준비
@@ -110,6 +116,8 @@ class SpendingAnalysisSnapshotTest {
         transaction.update(AccountBookTransactionType.EXPENSE, BigDecimal.valueOf(100), "Transaction", "Shop", "생활",
                 transaction.getTransactionDate(), "Changed reason");
         var memoChanged = snapshots.current(book.getId(), owner.getId(), PeriodType.MONTHLY, 2024, 2);
+
+        // 현재 메모 변경의 지문을 확인한 뒤 비교 월 금액만 바꿔 두 종류의 변화가 독립적으로 검출되는지 확인한다.
         previous.update(AccountBookTransactionType.EXPENSE, BigDecimal.valueOf(90), "Transaction", "Shop", "생활",
                 previous.getTransactionDate(), "Prior amount");
         var priorChanged = snapshots.current(book.getId(), owner.getId(), PeriodType.MONTHLY, 2024, 2);
@@ -121,6 +129,7 @@ class SpendingAnalysisSnapshotTest {
         assertThat(priorChanged.transactionCount()).isEqualTo(first.transactionCount());
     }
 
+    // 대표 응답에서 제외된 거래의 변경도 전체 거래의 지문에 포함되며 상세 범위가 부분임을 표시하는지 확인한다.
     @Test
     void omittedAnnualTransactionsStillAffectFingerprintAndCoverageIsExplicit() {
         // 준비: 확대된 전체 상세 상한 6,000건을 넘긴다.
@@ -144,6 +153,7 @@ class SpendingAnalysisSnapshotTest {
         assertThat(current.snapshotFingerprint()).isNotEqualTo(first.fingerprint());
     }
 
+    // 한 월에 거래가 몰려 있어도 전체 상세 한도 이내라면 월별 임의 제한으로 일부를 버리지 않아야 한다.
     @Test
     void sparseYearDoesNotDropTransactionsAboveFiftyInOneMonth() {
         // 준비
@@ -162,6 +172,7 @@ class SpendingAnalysisSnapshotTest {
         assertThat(snapshot.input().previousPeriod().isComparable()).isFalse();
     }
 
+    // 메모의 길이 한도에 도달하면 일부 거래만 포함하고 선택한 거래의 메모 원문은 유지하는지 확인한다.
     @Test
     void textBudgetReportsPartialCoverageAndPreservesSelectedMemos() {
         // 준비: 메모 원문을 줄이는 대신 실제 검토한 거래 수를 명시한다.
@@ -181,6 +192,7 @@ class SpendingAnalysisSnapshotTest {
         assertThat(snapshot.input().transactions()).allSatisfy(item -> assertThat(item.memo()).isEqualTo(memo));
     }
 
+    // 가계부 멤버가 아닌 사람은 현재 지문 조회와 공급자 분석용 준비를 모두 호출할 수 없어야 한다.
     @Test
     void accessIsRequiredForBothSnapshotAndPaidAnalysisPreparation() {
         // 준비
@@ -197,6 +209,7 @@ class SpendingAnalysisSnapshotTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    // 기간 유형과 어긋나는 필드나 초과 코멘트는 거부하고 올바른 연간 범위는 허용하는지 확인한다.
     @Test
     void inputValidationRejectsAmbiguousPeriodsAndOversizedComment() {
         // 준비
@@ -212,6 +225,7 @@ class SpendingAnalysisSnapshotTest {
         }
     }
 
+    // 지정 날짜·금액·메모를 가진 현재 가계부의 지출을 영속화하고 테스트에서 수정·대조할 거래 객체를 반환한다.
     private AccountBookTransaction add(LocalDate date, long amount, String memo) {
         var item = AccountBookTransaction.create(book, AccountBookTransactionType.EXPENSE, BigDecimal.valueOf(amount),
                 "Transaction", "Shop", "생활", date, memo);

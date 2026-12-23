@@ -30,6 +30,10 @@ public class SpeakingTurnFacade {
                 SpeakingTurnUploadGrantResponseDto.class);
     }
 
+    /**
+     * 사용자와 세션의 말하기 녹음 및 제출 정보를 LL에 전달하고 턴 결과를 반환한다.
+     * 요청 또는 파일이 없거나 파일을 읽을 수 없으면 {@code INVALID_AUDIO}로 종료한다.
+     */
     public SpeakingTurnResponseDto process(
             Long userId, Long sessionId, SpeakingTurnProcessRequestDto request, MultipartFile audio) {
         if (request == null || audio == null)
@@ -46,6 +50,7 @@ public class SpeakingTurnFacade {
             throw new BusinessException("Audio 요청을 읽을 수 없습니다.", "INVALID_AUDIO");
         }
 
+        // 파일을 끝까지 읽고 전송 본문을 완성한 경우에만 LL의 턴 처리를 호출한다.
         return gateway.post(userId, path(sessionId), body, SpeakingTurnResponseDto.class);
     }
 

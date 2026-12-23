@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class WritingEvaluationWireTest {
+    // 외부 평가 DTO의 한·영 메시지와 교정 문장이 직렬화 왕복 후 같은 중첩 필드에 남는지 확인한다.
     @Test
     void bilingualMessagesAndCorrectionsRemainInTheExternalEvaluationContract() throws Exception {
         // 준비: 내부 AI DTO와 별개로 현재 외부 평가 응답에서 쓰는 두 타입을 검사한다.

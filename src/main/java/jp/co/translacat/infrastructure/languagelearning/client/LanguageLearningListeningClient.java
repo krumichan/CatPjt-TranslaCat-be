@@ -47,9 +47,14 @@ public class LanguageLearningListeningClient implements ListeningGateway {
                 (bytes, contentType) -> decode(bytes, json.getTypeFactory().constructCollectionType(List.class, type)));
     }
 
+    /**
+     * 인증된 사용자의 듣기 요청을 LL에 POST하고 지정된 타입으로 결과를 반환한다.
+     * 본문이 없으면 빈 JSON 객체를 보낸다. 직렬화가 실패하면 원격 호출 전에 계약 오류를 던진다.
+     */
     @Override
     public <T> T post(Long userId, String path, Object body, Class<T> type) {
         try {
+            // 요청 본문을 JSON 바이트로 만들고 나서 사용자 인증·응답 검증 경로를 거쳐 전송한다.
             return read(http.post()
                                 .uri(path(path))
                                 .contentType(MediaType.APPLICATION_JSON)
@@ -69,6 +74,7 @@ public class LanguageLearningListeningClient implements ListeningGateway {
         });
     }
 
+    // 듣기 요청의 사용자 인증을 붙여 실행하고 응답 종류에 맞는 디코더를 사용한다. 연결 실패와 형식 오류는 502로 구분한다.
     private <T> T read(RestClient.RequestHeadersSpec<?> request, Long userId, boolean audio, Decoder<T> decoder) {
         if (userId == null || userId <= 0)
             throw new IllegalArgumentException("사용자 식별자가 필요합니다.");
@@ -76,11 +82,14 @@ public class LanguageLearningListeningClient implements ListeningGateway {
             // 사용자 JWT와 정해진 LL 경로를 사용하고 네트워크 실패를 Core 업무로 재실행하지 않는다.
             return request.header(HttpHeaders.AUTHORIZATION, "Bearer " + jwt.issueUserToken(userId))
                     .exchange((sent, response) -> {
+                        // 성공 음원과 JSON, 오류 JSON은 크기 한도가 다르므로 상태와 요청 종류를 정한 뒤 본문을 읽는다.
                         int status = response.getStatusCode().value();
                         int limit = status >= 400 ? 65_536 : audio ? 20_000_000 : 4 * 1024 * 1024;
                         byte[] bytes = response.getBody().readNBytes(limit + 1);
                         if (bytes.length > limit || bytes.length == 0)
                             throw contractFailure();
+
+                        // 오류 형식을 먼저 확인해 유효한 LL 상태와 오류 코드를 유지한다. 성공 응답만 이후 디코더로 전달한다.
                         if (status >= 400) {
                             InternalApiErrorDto error;
                             try {
@@ -109,12 +118,14 @@ public class LanguageLearningListeningClient implements ListeningGateway {
         }
     }
 
+    // 듣기 JSON을 지정된 타입으로 읽는다. Void는 JSON null만 받으며 값이 필요한 DTO에는 null을 허용하지 않는다.
     private <T> T decode(byte[] bytes, JavaType type) throws IOException {
         if (type.hasRawClass(Void.class)) {
             if (!json.readTree(bytes).isNull())
                 throw contractFailure();
             return null;
         }
+        // 순차 배포를 위한 이력 필드 보완 후에도 응답 객체가 없으면 계약 오류로 처리한다.
         T value = HistoryLanguageMetadata.readValue(json, bytes, type);
         if (value == null)
             throw contractFailure();

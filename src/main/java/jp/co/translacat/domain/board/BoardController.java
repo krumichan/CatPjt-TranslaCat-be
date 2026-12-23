@@ -22,8 +22,7 @@ public class BoardController {
     private final BoardService service;
     private final BoardAccess access;
     private final BoardAttachments uploads;
-    private final BoardForumRepository forums;
-    private final BoardRepository entries;
+    private final BoardDirectory directory;
 
     @ModelAttribute
     void preventCaching(HttpServletResponse response) {
@@ -35,8 +34,7 @@ public class BoardController {
     @GetMapping
     public ResponseDto<List<Forum>> directory(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
-        access.reader(principal, authorization, Board.MEMBER);
-        return ResponseUtil.ok(forums.list(access.isAdmin(principal)));
+        return ResponseUtil.ok(directory.list(principal, authorization));
     }
 
     /** 관리자가 이름과 이용 유형을 지정해 독립 게시판을 생성한다. */
@@ -52,8 +50,7 @@ public class BoardController {
     public ResponseDto<ForumLocation> legacyLocation(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable Board type,
             @PathVariable UUID post) {
-        access.reader(principal, authorization, type);
-        return ResponseUtil.ok(new ForumLocation(entries.forumForPost(type, post)));
+        return ResponseUtil.ok(directory.location(principal, authorization, type, post));
     }
 
     /** 선택한 게시판의 최신글 또는 인기글만 반환한다. */
@@ -62,7 +59,7 @@ public class BoardController {
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @RequestParam Locale locale, @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "LATEST") Sort sort) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(service.posts(target.forum(), target.reader(), locale, page, sort));
     }
 
@@ -71,7 +68,7 @@ public class BoardController {
     public ResponseDto<Entry> post(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID post, @RequestParam Locale locale) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(service.post(target.forum(), target.reader(), post, locale));
     }
 
@@ -80,7 +77,7 @@ public class BoardController {
     public ResponseDto<Long> recordView(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID post) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(service.recordView(target.forum(), target.reader(), post));
     }
 
@@ -89,7 +86,7 @@ public class BoardController {
     public ResponseDto<Reactions> vote(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID post, @Valid @RequestBody Vote request) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(service.vote(target.forum(), target.reader(),
                 post, request.reaction()));
     }
@@ -100,7 +97,7 @@ public class BoardController {
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID post, @RequestParam(required = false) UUID parent, @RequestParam Locale locale,
             @RequestParam(defaultValue = "0") int page) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(
                 service.replies(target.forum(), target.reader(), post, parent, locale, page));
     }
@@ -110,7 +107,7 @@ public class BoardController {
     public ResponseDto<Created> createPost(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @Valid @RequestBody Write request) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.created(service.createPost(target.forum(), target.reader(), request));
     }
 
@@ -119,7 +116,7 @@ public class BoardController {
     public ResponseDto<Created> createReply(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID post, @RequestParam(required = false) UUID parent, @Valid @RequestBody Write request) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.created(
                 service.createReply(target.forum(), target.reader(), post, parent, request));
     }
@@ -129,7 +126,7 @@ public class BoardController {
     public ResponseDto<Created> update(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID post, @PathVariable(required = false) UUID reply, @Valid @RequestBody Write request) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(service.update(target.forum(), target.reader(), post, reply, request));
     }
 
@@ -138,7 +135,7 @@ public class BoardController {
     public ResponseDto<Boolean> delete(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID post, @PathVariable(required = false) UUID reply) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(service.delete(target.forum(), target.reader(), post, reply));
     }
 
@@ -147,7 +144,7 @@ public class BoardController {
     public ResponseDto<Boolean> unlock(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID post, @PathVariable(required = false) UUID reply, @Valid @RequestBody Unlock request) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(service.unlock(target.forum(), target.reader(), post, reply, request));
     }
 
@@ -156,7 +153,7 @@ public class BoardController {
     public ResponseDto<UploadStatus> startUpload(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @Valid @RequestBody Upload request) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.created(uploads.start(target.forum(), target.reader().id(), request));
     }
 
@@ -165,7 +162,7 @@ public class BoardController {
     public ResponseDto<UploadStatus> uploadStatus(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID id) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(uploads.status(target.forum(), target.reader().id(), id));
     }
 
@@ -174,7 +171,7 @@ public class BoardController {
     public ResponseDto<SignedUrl> uploadPart(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID id, @PathVariable int number) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(uploads.part(target.forum(), target.reader().id(), id, number));
     }
 
@@ -183,7 +180,7 @@ public class BoardController {
     public ResponseDto<Created> completeUpload(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID id) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(uploads.complete(target.forum(), target.reader().id(), id));
     }
 
@@ -192,15 +189,8 @@ public class BoardController {
     public ResponseDto<SignedUrl> download(@AuthenticationPrincipal UserPrincipal principal,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, @PathVariable String board,
             @PathVariable UUID post, @PathVariable UUID id) {
-        var target = forumAccess(principal, authorization, board);
+        var target = directory.forumAccess(principal, authorization, board);
         return ResponseUtil.ok(service.download(target.forum(), target.reader(), post, id));
     }
 
-    // URL의 게시판을 조회하고 게시판 자체의 유형으로 현재 로그인 권한을 검증한다.
-    private ForumAccess forumAccess(UserPrincipal principal, String authorization, String board) {
-        Forum forum = forums.find(board);
-        return new ForumAccess(forum, access.reader(principal, authorization, forum.type()));
-    }
-
-    private record ForumAccess(Forum forum, BoardAccess.Reader reader) {}
 }

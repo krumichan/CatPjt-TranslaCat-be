@@ -38,6 +38,7 @@ class KakuyomuReaderIntegrationTest {
     private static final String EPISODE = "11054822662896857470";
     private final EpisodeKey key = new EpisodeKey("kakuyomu", WORK, EPISODE);
 
+    // 문자열 기반 카쿠요무 ID는 그대로 받으며 소설가가 되자 별칭과 단편 ID는 이전 방식으로 라우팅한다.
     @Test
     void opaqueIdsAndRoutingPreserveExistingSyosetuIdentity() {
         // 준비
@@ -46,7 +47,7 @@ class KakuyomuReaderIntegrationTest {
         var router = new NovelSourceRouter(syosetu, kakuyomu);
         var legacy = new EpisodeKey("syosetu", "N123AA", "0");
 
-        // 실행
+        // 각 플랫폼 키로 조회한 다음 올바른 수집기가 한 번씩 호출됐는지 확인한다.
         router.fetch(key);
         router.fetch(legacy);
 
@@ -61,6 +62,7 @@ class KakuyomuReaderIntegrationTest {
         assertThatThrownBy(() -> new EpisodeKey("syosetu", WORK, EPISODE)).hasMessage("EPISODE_ID_INVALID");
     }
 
+    // 파싱한 카쿠요무 회차가 언어별 작업·계정별 조회와 공유 진행을 유지하고 사전 등록은 화면 읽기만 변경하는지 검사한다.
     @ParameterizedTest
     @ValueSource(strings = {"ko", "en"})
     void parsedKakuyomuUsesProgressiveSharedDatabasePipelineAndDictionaryRevision(String target) throws Exception {
@@ -71,6 +73,8 @@ class KakuyomuReaderIntegrationTest {
                 <body><p class="widget-episodeTitle">猫の旅</p><div class="widget-episodeBody">
                 <p>猫が来た。</p><p><ruby>遥<rt>はるか</rt></ruby>は笑った。</p></div></body></html>
                 """);
+
+        // 동일 원문을 실제 격리 저장소에 고정한 뒤 단계별 모델 응답을 제어한다.
         var data = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
         new ResourceDatabasePopulator(new ClassPathResource("novel-embedded-h2.sql")).execute(data);
         var jdbc = new JdbcTemplate(data);
@@ -100,6 +104,8 @@ class KakuyomuReaderIntegrationTest {
             assertThat(displayed.completedSegments()).isEqualTo(1);
             assertThat(displayed.durableComplete()).isFalse();
             assertThat(displayed.pagerInfo().indexUrl()).isEqualTo(key.indexUrl());
+
+            // 첫 조각 이후 두 번째 계정의 진행을 확인한 뒤 공급자 대역을 풀어 완료와 다음 계정의 재사용을 검증한다.
             ai.release.countDown();
             var completed = await(query, second.jobId(), 72);
             var reused = query.reader(key, 73, target);
@@ -126,10 +132,12 @@ class KakuyomuReaderIntegrationTest {
             assertThat(ai.calls).hasValue(1);
         } finally {
             ai.release.countDown();
+            // 검증 실패 시에도 대역을 풀고 이후 실행기가 테스트 밖에서 동작하지 않게 닫는다.
             commands.close();
         }
     }
 
+    // 정해진 시간 동안 해당 계정의 작업을 폴링한다. 내구적인 완료 상태에서만 결과를 반환한다.
     private ReaderSnapshot await(NovelQueryService query, String job, long actor) throws InterruptedException {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         ReaderSnapshot result;
@@ -137,6 +145,7 @@ class KakuyomuReaderIntegrationTest {
             result = query.status(key, actor, job);
             if (result.durableComplete())
                 return result;
+            // 완료 전에는 잠시 쉬어 실제 검증용 작업의 저장을 방해하지 않게 한다.
             Thread.sleep(10);
         } while (System.nanoTime() < end);
         assertThat(result.durableComplete()).isTrue();
@@ -160,6 +169,7 @@ class KakuyomuReaderIntegrationTest {
                 String trace, List<SourceEpisode.Segment> items, List<String> context, long left) {
             throw new AssertionError("Use the target-aware progressive contract");
         }
+        // 요청 언어의 조각을 순차 발행한다. 첫 조각 뒤에는 다른 계정의 구독을 검증할 때까지 기다린다.
         public NovelPorts.Translation translateProgressive(String trace, String call, List<SourceEpisode.Segment> items,
                 List<String> context, Map<String, String> glossary, long left, TranslationOptions.ResponseShape shape,
                 TranslationOptions.ValidationPolicy validation, TranslationOptions.AnnotationPolicy annotation,
@@ -170,6 +180,7 @@ class KakuyomuReaderIntegrationTest {
             for (var item : items) {
                 results.put(item.id(), target + "-" + item.order());
                 sentence.accept(item, results.get(item.id()));
+                // 초기 저장값을 관측할 수 있게 첫 이벤트가 도착한 뒤에만 테스트와 동기화한다.
                 if (item.order() == 0) {
                     prefix.countDown();
                     try {

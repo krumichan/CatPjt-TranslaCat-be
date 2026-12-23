@@ -20,6 +20,10 @@ public final class SpendingAnalysisSavings {
         return calculate(proposed, transactions, decimals, partial, null);
     }
 
+    /**
+     * 실제 거래 근거와 통화 자릿수를 사용해 절감 시나리오의 최소·기대·최대 금액을 계산한다.
+     * 기간이 부분적이거나 근거가 부족할 때, 또는 필수 지출로 분류할 때는 null을 반환한다.
+     */
     public static SavingsScenario calculate(SavingsScenario proposed,
             List<AccountBookTransactionResponseDto> transactions, int decimals, boolean partial, String comment) {
         // 계산 범위와 필수 지출을 확인한 뒤 조정 가정을 선택한다.
@@ -37,6 +41,8 @@ public final class SpendingAnalysisSavings {
                             && (comment == null || comment.isBlank())))
                 return null;
         }
+
+        // 필수 지출과 문맥을 확인한 뒤 선택한 제안 종류의 고정 감축률과 대체 비용 가정을 적용한다.
         int low, high, replacementLow, replacementHigh;
         switch (proposed.kind()) {
             case "SMALLER_SELECTION" -> {
@@ -90,16 +96,23 @@ public final class SpendingAnalysisSavings {
         BigDecimal maximum = amount.multiply(BigDecimal.valueOf(high))
                                      .multiply(BigDecimal.valueOf(10000 - replacementLow))
                                      .divide(BigDecimal.valueOf(100000000), decimals, RoundingMode.HALF_UP);
+
+        // 절감액과 가능한 대체 비용을 계산한 뒤 기대값이 최소·최대 범위를 벗어나지 않게 한다.
         BigDecimal estimate = gross.subtract(replacement).max(minimum).min(maximum);
         return new SavingsScenario(minimum.toPlainString(), estimate.toPlainString(), maximum.toPlainString(),
                 gross.toPlainString(), replacement.toPlainString(), low, high, replacementLow, replacementHigh,
                 proposed.kind(), proposed.assumption(), amount.toPlainString());
     }
 
+    /**
+     * 서로 겹치지 않는 근거로 이미 계산한 분석별 절감 시나리오를 금액 합계로 반환한다.
+     * 유효한 절감 시나리오가 하나도 없으면 null을 반환한다.
+     */
     public static SavingsScenario combine(List<Finding> findings) {
         var values = findings.stream().map(Finding::savings).filter(java.util.Objects::nonNull).toList();
         if (values.isEmpty())
             return null;
+        // 금액이 있는 시나리오만 모은 뒤 최소·기대·최대와 원금·대체 비용을 각각 같은 단위로 합산한다.
         BigDecimal low = BigDecimal.ZERO, estimate = BigDecimal.ZERO, high = BigDecimal.ZERO, gross = BigDecimal.ZERO,
                    replacement = BigDecimal.ZERO, basis = BigDecimal.ZERO;
         for (var value : values) {
@@ -110,6 +123,8 @@ public final class SpendingAnalysisSavings {
             replacement = replacement.add(new BigDecimal(value.replacementCost()));
             basis = basis.add(new BigDecimal(value.basisAmount()));
         }
+
+        // 합산한 금액에는 개별 가정 비율을 다시 산정하지 않고 결합 결과임을 표시한다.
         return new SavingsScenario(low.toPlainString(), estimate.toPlainString(), high.toPlainString(),
                 gross.toPlainString(), replacement.toPlainString(), 0, 0, 0, 0, "COMBINED",
                 "DISJOINT_CITED_PURCHASES_ONLY", basis.toPlainString());

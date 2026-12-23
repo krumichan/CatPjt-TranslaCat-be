@@ -79,6 +79,7 @@ class AuthSessionPersistenceTest {
             context.close();
     }
 
+    // 실제 JPA 저장소를 초기화하고 한 테스트 계정과 빈 인증 문맥을 준비한다.
     @BeforeEach
     void prepare() {
         // 준비: 외부 서비스 없이 실제 JPA 행·서명·트랜잭션을 사용한다.
@@ -88,6 +89,8 @@ class AuthSessionPersistenceTest {
         tokens = context.getBean(AuthSessionService.class);
         service = context.getBean(UserService.class);
         jwt = context.getBean(JWTService.class);
+
+        // 로그인 행을 먼저 비운 뒤 기존 사용자를 삭제해 참조 상태가 앞선 테스트에서 남지 않게 한다.
         sessions.deleteAll();
         legacy.deleteAll();
         users.deleteAll();
@@ -96,6 +99,7 @@ class AuthSessionPersistenceTest {
         SecurityContextHolder.clearContext();
     }
 
+    // 같은 계정에서 기기별 세션 ID가 분리되고 DB에는 해당 갱신 토큰의 해시만 저장되는지 검증한다.
     @Test
     void independent_web_android_and_ios_logins_store_only_refresh_hashes() {
         // 실행: 같은 계정의 새 로그인 세 개를 발급한다.
@@ -108,6 +112,8 @@ class AuthSessionPersistenceTest {
         assertThat(legacy.count()).isZero();
         assertThat(jwt.getSessionId(web.getAccessToken())).isNotEqualTo(jwt.getSessionId(android.getAccessToken()));
         assertThat(jwt.getSessionId(android.getAccessToken())).isNotEqualTo(jwt.getSessionId(ios.getAccessToken()));
+
+        // 세션 개수와 ID를 확인한 뒤 각 쌍의 갱신 토큰이 자기 행에만 대응하는지 검증한다.
         for (var pair : java.util.List.of(web, android, ios)) {
             String sid = jwt.getSessionId(pair.getAccessToken());
             assertThat(jwt.getSessionId(pair.getRefreshToken())).isEqualTo(sid);
@@ -122,6 +128,7 @@ class AuthSessionPersistenceTest {
         }
     }
 
+    // 한 기기의 로그아웃 뒤 그 세션의 접근·갱신은 중단되고 다른 기기 세션의 유효성은 보존되는지 검증한다.
     @Test
     void logout_revokes_only_current_session_and_blocks_its_access_and_refresh() {
         // 준비
@@ -141,6 +148,7 @@ class AuthSessionPersistenceTest {
         assertThat(sessions.findById(jwt.getSessionId(web.getAccessToken())).orElseThrow().getRevokedAt()).isNull();
     }
 
+    // 동일한 세션의 토큰이 로그아웃 뒤 HTTP 인증, WS 연결과 연결 후 확인 모두에서 거부되는지 검증한다.
     @Test
     void revoked_session_is_rejected_by_http_and_chat_websocket_authentication() throws Exception {
         // 준비: 실제 필터와 gateway 인증기에 같은 서명 검증기를 주입한다.
@@ -161,6 +169,7 @@ class AuthSessionPersistenceTest {
         assertThat(gateway.isSessionActive(authorization)).isFalse();
     }
 
+    // 서명된 시험 토큰도 세션 소유자·존재·만료 또는 토큰 유형과 저장 해시 조건이 맞지 않으면 거부되는지 확인한다.
     @Test
     void forged_unknown_cross_user_and_expired_session_claims_are_rejected() {
         // 준비: 서명은 유효해도 저장된 세션의 소유자·만료와 맞지 않는 토큰을 만든다.
@@ -182,6 +191,7 @@ class AuthSessionPersistenceTest {
         assertThatThrownBy(() -> service.refreshAccessToken(pair.getAccessToken())).isInstanceOf(JwtException.class);
     }
 
+    // 기존 단일 갱신 행과 새 기기 세션이 독립적으로 발급·갱신·폐기되는지 검증한다.
     @Test
     void legacy_refresh_and_logout_remain_isolated_from_new_sessions() {
         // 준비: 배포 이전의 sid 없는 refresh 행을 보존한다.
@@ -209,6 +219,7 @@ class AuthSessionPersistenceTest {
         assertThatThrownBy(() -> service.refreshAccessToken(oldRefresh)).isInstanceOf(AuthException.class);
     }
 
+    // 갱신이 로그아웃 잠금 뒤에 대기하는 경우 커밋된 폐기 상태를 읽고 다른 기기에는 영향이 없는지 검증한다.
     @Test
     void refresh_waiting_for_logout_lock_cannot_resurrect_revoked_session() throws Exception {
         // 준비: 실제 행 잠금으로 logout 뒤에 대기 중인 refresh를 배치한다.
@@ -217,6 +228,7 @@ class AuthSessionPersistenceTest {
         var started = new CountDownLatch(1);
         var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
         try (var worker = Executors.newSingleThreadExecutor()) {
+            // 먼저 세션을 잠근 뒤 작업자에 갱신을 맡겨 폐기 커밋 전후의 순서가 재현되게 한다.
             var result = transactions.execute(status -> {
                 AuthSession locked = sessions.lockByIdAndUserId(sid, user.getId()).orElseThrow();
                 var pending = worker.submit(() -> {
@@ -248,6 +260,7 @@ class AuthSessionPersistenceTest {
         }
     }
 
+    // 유효성 검사를 수행하는 실제 요청 필터에서 인증이 설정됐는지 확인하고 다음 요청에 문맥이 남지 않게 한다.
     private boolean httpAuthenticated(JwtFilter filter, String authorization) throws Exception {
         SecurityContextHolder.clearContext();
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/users/me/profile");
@@ -256,8 +269,8 @@ class AuthSessionPersistenceTest {
         var authenticated = new AtomicBoolean();
         try {
             filter.doFilter(request, new MockHttpServletResponse(),
-                    (ignoredRequest, ignoredResponse)
-                            -> authenticated.set(SecurityContextHolder.getContext().getAuthentication() != null));
+                    (ignoredRequest, ignoredResponse) ->
+                            authenticated.set(SecurityContextHolder.getContext().getAuthentication() != null));
             return authenticated.get();
         } finally {
             SecurityContextHolder.clearContext();
@@ -276,6 +289,7 @@ class AuthSessionPersistenceTest {
                     "jdbc:h2:mem:auth_sessions;MODE=MySQL;NON_KEYWORDS=USER;DB_CLOSE_DELAY=-1", "sa", "");
         }
 
+        // 독립 H2 데이터 소스에 이 테스트에서 사용할 세션·계정 관련 엔티티만 등록한다.
         @Bean
         LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource source) {
             var factory = new LocalContainerEntityManagerFactoryBean();

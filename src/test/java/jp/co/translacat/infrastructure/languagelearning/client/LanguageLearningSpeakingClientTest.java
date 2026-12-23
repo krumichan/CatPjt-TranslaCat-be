@@ -26,16 +26,20 @@ class LanguageLearningSpeakingClientTest {
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final LanguageLearningSpeakingClient client = client();
 
+    // 모의 교환이 연결된 전송기에 합성 서명 키와 응답 매퍼를 설정한 말하기 클라이언트를 반환한다.
     private LanguageLearningSpeakingClient client() {
         var properties = new LanguageLearningClientProperties();
         properties.getInternalJwt().setSecretBase64(Base64.getEncoder().encodeToString(new byte[32]));
+
+        // 테스트용 인증 구성을 완성한 뒤 HTTP 대역과 실제 응답 파서를 클라이언트에 연결한다.
         return new LanguageLearningSpeakingClient(
                 builder.build(), new LanguageLearningInternalJwtProvider(properties, Clock.systemUTC()), mapper);
     }
 
+    // 활성 세션 선택 조회에서만 JSON null을 허용하고 특정 세션 응답의 null은 계약 오류가 되는지 확인한다.
     @Test
     void activeMayBeNullWhileOrdinaryResponsesMustBePresent() {
-        // 준비
+        // 같은 null 응답을 두 경로에 배치해 활성 세션의 선택 계약만 허용되는지 검사한다.
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/speaking/sessions/active"))
                 .andRespond(withSuccess("null", MediaType.APPLICATION_JSON));
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/speaking/sessions/-1"))
@@ -52,6 +56,7 @@ class LanguageLearningSpeakingClientTest {
         server.verify();
     }
 
+    // 말하기 평가 생략이 거부되면 LL의 오류 코드와 상태를 유지하고 다른 완료 경로를 호출하지 않는지 확인한다.
     @Test
     void preservesOriginalSpeakingFailureWithoutBusinessFallback() {
         // 준비
@@ -72,6 +77,7 @@ class LanguageLearningSpeakingClientTest {
         server.verify();
     }
 
+    // 말하기 주제 수정은 PATCH로 보내고 인증된 행위자 ID와 관리자 역할을 함께 서명하는지 확인한다.
     @Test
     void adminPatchBindsTheAuthenticatedActorAndAdminRole() {
         // 준비
@@ -93,6 +99,7 @@ class LanguageLearningSpeakingClientTest {
         server.verify();
     }
 
+    // 누락 필드가 있는 세션 JSON과 음원 경로에 돌아온 JSON을 각각 잘못된 응답으로 처리하는지 확인한다.
     @Test
     void incompleteJsonAndNonAudioBytesAreContractFailures() {
         // 준비
@@ -101,7 +108,7 @@ class LanguageLearningSpeakingClientTest {
         server.expect(requestTo("http://ll.test/internal/v1/language-learning/speaking/sessions/-1/audio/opening"))
                 .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
 
-        // 실행
+        // 세션 디코더와 음원 디코더를 따로 호출해 각 성공 응답에서 계약 오류가 발생하는지 확인한다.
         var jsonFailure = assertThrows(
                 LanguageLearningServiceException.class, () -> client.get(101L, "/sessions/-1", Reply.class));
         var audioFailure = assertThrows(
@@ -113,6 +120,7 @@ class LanguageLearningSpeakingClientTest {
         server.verify();
     }
 
+    // 원본 변경으로 사용할 수 없는 코칭 요약이 DTO에 재직렬화되어도 제한 사유와 빈 요약이 보존되는지 확인한다.
     @Test
     void relaysSourceEvidenceLimitationsWithoutRestoringHiddenSummaryOrScores() {
         // 준비: LL이 원본 변경 때문에 요약과 코칭 인용을 숨긴 응답을 그대로 중계한다.

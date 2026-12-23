@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class CatalogOriginalPageTest {
+    // 원문 카드 50개의 순위와 실패 상태를 보존하고 같은 원문 재사용 시 DB 호출 상한과 AI·용어 미사용을 확인한다.
     @Test
     void fiftyOriginalCardsKeepRanksAndReuseWithoutPerCardDatabaseRoundTripsOrGlossaryReads() {
         // 준비: 50개 공개 원문을 저장하되 실제 DB 실행 횟수를 독립적으로 센다.
@@ -60,6 +61,8 @@ class CatalogOriginalPageTest {
             String second = commands.start(
                     2, "kakuyomu", new CatalogModels.Start(selector, "original-second", source), "trace-second");
             int warmExecutions = data.executions.get();
+
+            // 쓰기 호출 수를 독립적으로 측정한 뒤 두 계정이 각자 조회할 수 있는 스냅샷을 확인한다.
             var saved = store.snapshot(1, first);
             var reused = store.snapshot(2, second);
 
@@ -87,6 +90,8 @@ class CatalogOriginalPageTest {
             assertThat(failed.failed()).isEqualTo(1);
             assertThat(failed.items().getFirst().errorCode()).isEqualTo("FIXTURE_FAILURE");
             assertThat(failed.items().getFirst().title().rawJa()).isEqualTo("猫の旅0");
+
+            // 응답 표시를 먼저 검사한 뒤 실제 공유 저장 행 개수와 계정 범위를 확인한다.
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM novel_catalog_translation", Integer.class))
                     .isEqualTo(50);
             assertThatThrownBy(() -> store.snapshot(1, second)).hasMessage("CATALOG_NOT_FOUND");
@@ -101,6 +106,7 @@ class CatalogOriginalPageTest {
         }
     }
 
+    // 다른 계정이 같은 원문 50개를 동시에 등록해도 각자 페이지가 존재하고 공유 행은 한 벌만 남는다.
     @Test
     void simultaneousOriginalSnapshotsShareRowsWithoutLosingEitherPage() throws Exception {
         // 준비: 서로 다른 저장소 인스턴스가 같은 원문 50개를 동시에 처음 요청한다.
@@ -134,6 +140,8 @@ class CatalogOriginalPageTest {
                 start.await();
                 return second.create(2, "kakuyomu", "second", "selector", selector, source, prepared, "trace-second");
             });
+
+            // 두 저장소 호출을 같은 래치에서 시작해 선착순과 무관하게 페이지와 연결 행 수를 검사한다.
             start.countDown();
             String oneId = one.get(10, TimeUnit.SECONDS);
             String twoId = two.get(10, TimeUnit.SECONDS);
@@ -155,12 +163,14 @@ class CatalogOriginalPageTest {
             super("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         }
 
+        // 격리 DB의 실제 연결을 감싸고 준비된 SQL의 실행 횟수만 집계한다.
         @Override
         public Connection getConnection() throws SQLException {
             Connection target = super.getConnection();
             return (Connection) Proxy.newProxyInstance(
                     getClass().getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, arguments) -> {
                         try {
+                            // 실제 드라이버의 반환값을 먼저 확인해 PreparedStatement만 계측용으로 감싼다.
                             Object value = method.invoke(target, arguments);
                             if (!(value instanceof PreparedStatement statement))
                                 return value;

@@ -12,6 +12,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class AuthSessionMigrationTest {
+    // 기존 단일 refresh 행에 세션 SQL을 반복 적용한 뒤 기존 토큰 문자열과 신규 세션 JPA 매핑을 함께 확인한다.
     @Test
     void migration_is_repeatable_preserves_legacy_rows_and_matches_new_mapping() throws Exception {
         // 준비: 이전 사용자·refresh 구조에 합성 fixture를 만들고 새 migration만 적용한다.
@@ -22,6 +23,8 @@ class AuthSessionMigrationTest {
             statement.execute("create table refresh_token (user_id bigint primary key, token varchar(8192))");
             statement.execute("insert into `user` values (11)");
             statement.execute("insert into refresh_token values (11, 'synthetic-preserved-legacy-token')");
+
+            // 구형 행을 먼저 만든 뒤 신규 스키마를 적용해야 기존 값이 보존되는지 확인할 수 있다.
             var migration = new FileSystemResource("scripts/sql/20261019_auth_sessions.sql");
 
             // 실행: 재실행해도 기존 행과 새 테이블을 지우지 않는다.

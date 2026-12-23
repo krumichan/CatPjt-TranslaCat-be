@@ -11,12 +11,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class WebAiConnectionPresenterTest {
     private final ObjectMapper json = new ObjectMapper();
 
+    // 요청 호스트 없이 설정된 원점만으로 실행 주소를 만들고 입력 JSON을 보존하는지 확인한다.
     @Test
     void configuredOriginMakesBootstrapUsableWithoutRequestHost() throws Exception {
         // 준비
         var connection = json.readTree("{\"planId\":\"plan-1\",\"token\":\"tcwa_synthetic_capability_1234567890\"}");
 
-        // 실행
+        // 테스트 원점의 끝에 슬래시를 둬 경로를 붙일 때 이중 슬래시가 생기지 않는 실제 생성 경로를 통과한다.
         var presented = new WebAiConnectionPresenter("https://api.example.test/").present(connection);
 
         // 검증
@@ -29,6 +30,7 @@ class WebAiConnectionPresenterTest {
         assertThat(connection.has("bootstrapPrompt")).isFalse();
     }
 
+    // 원점이 없으면 FE가 자체 API 주소를 붙일 수 있는 상대 경로를 반환하는지 확인한다.
     @Test
     void absentOriginReturnsPathsForConfiguredFrontendApiResolution() throws Exception {
         // 준비
@@ -37,10 +39,11 @@ class WebAiConnectionPresenterTest {
         // 실행
         var presented = new WebAiConnectionPresenter("").present(connection);
 
-        // 검증
+        // 문자로 '/'부터 시작하는 API 경로인지 확인한다. 상대 주소의 호스트는 FE 설정이 채운다.
         assertThat(presented.path("promptUrl").asText()).startsWith("/api/v1/");
     }
 
+    // 반복 일정만 프롬프트에 남기고 비공개 학습 메모를 제거하는지 확인한다.
     @Test
     void bootstrapIncludesConfiguredScheduleAndHonestPlatformConfirmation() throws Exception {
         // 준비
@@ -53,7 +56,7 @@ class WebAiConnectionPresenterTest {
         // 실행
         var presented = new WebAiConnectionPresenter("https://api.example.test").present(connection);
 
-        // 검증: 실제 일정만 안내하고 플랫폼이 보고하지 않은 태스크 생성 성공은 주장하지 않는다.
+        // 일정 값과 성공 확인 문구를 먼저 대조한 뒤 프롬프트에 비공개 학습 주제가 없는지 검사한다.
         assertThat(presented.path("bootstrapPrompt").asText())
                 .contains("\"recurrence\":\"WEEKLY\"", "\"time\":\"18:00\"", "\"timezone\":\"Asia/Tokyo\"",
                         "\"weekdays\":[1,3,5]", "0=Sunday", "only after the platform reports success",

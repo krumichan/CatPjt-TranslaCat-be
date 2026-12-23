@@ -29,9 +29,14 @@ public class WebAiRequestFilter extends OncePerRequestFilter {
         return !request.getRequestURI().startsWith("/api/v1/language-learning/web-ai/");
     }
 
+    /**
+     * Web AI 응답에 캐시 금지 헤더를 추가한다. 쓰기 요청의 본문이 2 MiB를 넘으면 413으로 종료한다.
+     * 한도 이내에서 읽은 요청 본문은 동기 MVC 소비자가 다시 읽도록 감싸서 체인에 전달한다.
+     */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws IOException, ServletException {
+        // 본문 검사로 일찍 종료하더라도 캐시 금지 정책을 적용하도록 헤더를 먼저 설정한다.
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("Pragma", "no-cache");
         if (!Set.of("POST", "PUT", "PATCH").contains(request.getMethod())) {
@@ -50,7 +55,9 @@ public class WebAiRequestFilter extends OncePerRequestFilter {
             return;
         }
 
+        // 크기 검사에서 원본 스트림을 소비했으므로 MVC에는 검사한 바이트로 다시 읽을 수 있는 요청을 넘긴다.
         chain.doFilter(new HttpServletRequestWrapper(request) {
+            // 호출마다 검사한 본문을 처음부터 읽는 동기 스트림을 반환한다. 비동기 리스너는 지원하지 않는다.
             @Override
             public ServletInputStream getInputStream() {
                 ByteArrayInputStream input = new ByteArrayInputStream(body);

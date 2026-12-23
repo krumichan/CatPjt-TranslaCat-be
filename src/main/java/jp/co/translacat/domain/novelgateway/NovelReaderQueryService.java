@@ -31,10 +31,12 @@ public class NovelReaderQueryService {
         return recordVisit(address, embedded.reader(actor, address, targetLanguage), targetLanguage);
     }
 
+    // 유효한 최초 회차 조회에 대해서만 언어와 제목을 열람 이력에 기록하고 스냅샷은 그대로 반환한다.
     private JsonNode recordVisit(NovelReaderAddress address, JsonNode snapshot, String targetLanguage) {
         String target = NovelTargetLanguage.normalize(targetLanguage);
         if (recentViews == null || snapshot == null || !snapshot.path("title").path("rawJa").isTextual())
             return snapshot;
+        // 요청한 언어와 응답 언어가 일치해야 다른 번역의 제목을 열람 이력에 섞지 않는다.
         String actualTarget = snapshot.path("targetLanguage").asText("ko");
         if (!target.equals(actualTarget))
             throw new NovelGatewayException(409, "TRANSLATION_TARGET_MISMATCH", false);
@@ -44,10 +46,17 @@ public class NovelReaderQueryService {
         JsonNode title = snapshot.path("title");
         PlatformCode code =
                 "kakuyomu".equalsIgnoreCase(address.platform()) ? PlatformCode.KAKUYOMU : PlatformCode.SYOSETU;
-        recentViews.save(code, shortStory ? RecentViewType.SHORT : RecentViewType.EPISODE, address.novel(),
-                shortStory ? null : address.episode(), title.path("rawJa").asText(), title.path("ja").asText(null),
+
+        recentViews.save(
+                code,
+                shortStory ? RecentViewType.SHORT : RecentViewType.EPISODE,
+                address.novel(),
+                shortStory ? null : address.episode(),
+                title.path("rawJa").asText(),
+                title.path("ja").asText(null),
                 "ko".equals(target) ? title.path("ko").asText(null) : null,
-                "en".equals(target) ? title.path("translatedText").asText(null) : null, target);
+                "en".equals(target) ? title.path("translatedText").asText(null) : null,
+                target);
         return snapshot;
     }
     public JsonNode glossary(long actor, NovelReaderAddress address) {

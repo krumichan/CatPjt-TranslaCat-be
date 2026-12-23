@@ -44,6 +44,10 @@ public class CatalogStore {
     public record Work(String cacheKey, long actor, String language, CatalogModels.SourceCard source,
             Map<String, String> glossary, String owner, long fence, String traceId) {}
 
+    /**
+     * 현재 영어 작품 소개의 원문, 정책, 용어집과 일치하는 완료 결과에서 필요한 번역 필드만 찾는다.
+     * @return 한 버전의 일치하는 저장 결과 또는 빈 맵
+     */
     public Map<String, String> readyMetadata(
             String platform, String work, Map<String, String> raw, Map<String, String> glossary, String policy) {
         // 상세 조회도 현재 정책·용어집·전체 요청 원문이 일치하는 완료 결과 하나만 공유한다.
@@ -52,6 +56,7 @@ public class CatalogStore {
         for (Saved candidate : saved) {
             if (!candidate.glossary().equals(glossary) || !validResult(candidate.source(), candidate.result()))
                 continue;
+            // 후보의 용어집과 결과 구조가 유효한 경우에만 대상 원문을 필드별로 대조한다.
             boolean sameSource = raw.entrySet().stream().allMatch(
                     field -> java.util.Objects.equals(field.getValue(), candidate.source().text().get(field.getKey())));
             if (sameSource) {
@@ -66,6 +71,12 @@ public class CatalogStore {
     private record Page(String id, long actor, CatalogModels.Selector selector, CatalogModels.SourcePage source,
             boolean cancelled, long sequence, String traceId, String selectorHash) {}
 
+    /**
+     * 계정의 검색·순위 스냅샷을 만들고 원문 또는 공유 번역 항목과 연결한다.
+     * @param requestKey 해당 계정에서 조회 작업을 재사용할 멱등 키
+     * @return 같은 입력의 기존 스냅샷 ID 또는 새 작업 ID
+     * @throws NovelProblem 동일 요청 키를 다른 대상에 사용하거나 계정 쓰기가 허용되지 않을 때
+     */
     public synchronized String create(long actor, String platform, String requestKey, String selectorHash,
             CatalogModels.Selector selector, CatalogModels.SourcePage source, List<Prepared> prepared, String traceId) {
         // 탈퇴 접수와 같은 사용자 잠금 안에서 쓰기 전체를 확정한다.
@@ -73,6 +84,8 @@ public class CatalogStore {
             var existing = jdbc.query(
                     "SELECT snapshot_id,selector_hash FROM novel_catalog_snapshot WHERE actor_id=? AND request_key=?",
                     (row, index) -> Map.entry(row.getString(1), row.getString(2)), actor, requestKey);
+
+            // 생성 전에 기존 요청 키를 확인해 같은 선택 조건이면 같은 작업을 반환한다.
             if (!existing.isEmpty()) {
                 if (!existing.getFirst().getValue().equals(selectorHash))
                     throw new NovelProblem("IDEMPOTENCY_CONFLICT", 409);
@@ -83,6 +96,7 @@ public class CatalogStore {
             String id = UUID.randomUUID().toString();
             try {
                 transaction.executeWithoutResult(status -> {
+                    // 스냅샷을 먼저 저장한 뒤 원문 또는 번역 링크를 같은 트랜잭션에서 연결한다.
                     jdbc.update(
                             "INSERT INTO novel_catalog_snapshot(snapshot_id,actor_id,platform,selector_hash,selector_json,source_json,request_key,cancelled,event_sequence,trace_id,created_at) VALUES(?,?,?,?,?,?,?,FALSE,0,?,?)",
                             id, actor, platform, selectorHash, json(selector), json(source), requestKey, traceId,
@@ -91,6 +105,7 @@ public class CatalogStore {
                         createOriginalItems(id, actor, platform, prepared, traceId);
                         return;
                     }
+                    // 번역 항목의 공유 키를 조회하고 없으면 같은 원문·정책의 저장 번역을 재사용할 수 있는지 검사한다.
                     for (Prepared item : prepared) {
                         var states =
                                 jdbc.query("SELECT state FROM novel_catalog_translation WHERE cache_key=? FOR UPDATE",
@@ -134,12 +149,14 @@ public class CatalogStore {
                     }
                 });
             } catch (DuplicateKeyException race) {
+                // 동시 생성이 먼저 확정됐으면 요청 키 조회부터 다시 진행해 일반 멱등 계약을 적용한다.
                 return create(actor, platform, requestKey, selectorHash, selector, source, prepared, traceId);
             }
             return id;
         });
     }
 
+    // 일본어 원문 스냅샷의 공유 항목·링크를 일괄 기록한다. 번역 실행은 호출부가 따로 관리한다.
     private void createOriginalItems(String id, long actor, String platform, List<Prepared> prepared, String traceId) {
         if (prepared.isEmpty())
             return;
@@ -152,6 +169,8 @@ public class CatalogStore {
                 row
                 -> { states.put(row.getString("cache_key"), row.getString("state")); },
                 prepared.stream().map(Prepared::cacheKey).toArray());
+
+        // 기존 원문 행을 조회한 뒤 없는 키만 추가해 이미 저장된 결과와 순서를 보존한다.
         List<Object[]> translations = new ArrayList<>();
         long now = System.currentTimeMillis();
         for (Prepared item : prepared) {
@@ -194,6 +213,7 @@ public class CatalogStore {
                 .orElse(null);
     }
 
+    // 완료된 결과 행을 최신 순으로 읽는다. 리비전이 지정된 경우 같은 원문 버전만 반환한다.
     private List<Saved> readyCandidates(String platform, String work, String language, String policy, String revision) {
         // 기존 배포의 계정별 키도 같은 내용 검사를 거친다. actor는 번역 내용의 identity가 아니다.
         String sql = "SELECT source_json,glossary_json,result_json FROM novel_catalog_translation "
@@ -202,6 +222,8 @@ public class CatalogStore {
         List<Object> arguments = new ArrayList<>(List.of(platform, work, language, policy));
         if (revision != null)
             arguments.add(revision);
+
+        // 조회 조건에 맞춰 바인딩을 끝낸 뒤 저장된 JSON만 변환한다. 오래된 형식의 잘못된 값은 후보에서 제외한다.
         return jdbc
                 .query(sql,
                         (row, index)
@@ -239,16 +261,19 @@ public class CatalogStore {
         return transaction.execute(status -> claimInTransaction(key, deadlineMs));
     }
 
+    // 현재 구독자가 있는 대기 작업을 한 실행으로 선점한다. 선점이 되면 실행에 필요한 원문·정책과 잠금 세대를 반환한다.
     private Work claimInTransaction(String key, long deadlineMs) {
         // 소비자가 없어진 대기 작업은 provider를 시작하지 않는다.
         if (subscribers(key) == 0)
             return null;
+        // 소비자가 남아 있을 때만 실행 토큰을 발급하고 대기 상태와 시도 한도를 원자적으로 확인한다.
         String owner = UUID.randomUUID().toString();
         int changed = jdbc.update(
                 "UPDATE novel_catalog_translation SET state='RUNNING',owner_token=?,fence=fence+1,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE cache_key=? AND state='PENDING' AND attempt_count<3",
                 owner, System.currentTimeMillis() + deadlineMs, System.currentTimeMillis(), key);
         if (changed == 0)
             return null;
+        // 실행 소유권을 얻은 경우에만 새 상태를 스냅샷에 알린다.
         publish(key);
         return jdbc.queryForObject("SELECT * FROM novel_catalog_translation WHERE cache_key=?",
                 (row, index)
@@ -266,8 +291,13 @@ public class CatalogStore {
         return count == null ? 0 : count;
     }
 
+    /**
+     * 선점한 카탈로그 번역의 결과와 진단을 완료 상태로 새긴다.
+     * @return 원래 실행의 소유권과 잠금 세대가 아직 유효해 상태가 반영됐는지 여부
+     */
     public synchronized boolean ready(Work work, Map<String, String> result, Map<String, Object> diagnostics) {
         return Boolean.TRUE.equals(transaction.execute(status -> {
+            // 현재 실행에만 완료 데이터를 허용하고 같은 트랜잭션에서 연결된 스냅샷에 반영한다.
             int changed = jdbc.update(
                     "UPDATE novel_catalog_translation SET state='READY',result_json=?,error_code=NULL,owner_token=NULL,lease_until=0,diagnostics_json=?,updated_at=? WHERE cache_key=? AND state='RUNNING' AND owner_token=? AND fence=? AND actor_id=?",
                     json(result), json(diagnostics), System.currentTimeMillis(), work.cacheKey(), work.owner(),
@@ -298,12 +328,18 @@ public class CatalogStore {
         });
     }
 
+    /**
+     * 실패한 카탈로그 항목의 새 재시도를 계정과 요청 키로 등록한다.
+     * @return 대기열에 전달할 공유 번역 키
+     * @throws NovelProblem 스냅샷이 취소됐거나 항목이 없고, 요청 키나 재시도 한도가 계약을 위반할 때
+     */
     public synchronized String retry(long actor, String id, String itemId, String requestKey) {
         // 탈퇴 접수와 같은 사용자 잠금 안에서 쓰기 전체를 확정한다.
         return withActiveActor(actor, () -> {
             Page page = page(actor, id);
             if (page.cancelled())
                 throw new NovelProblem("CATALOG_CANCELLED", 409);
+            // 계정의 유효한 스냅샷에서만 작품에 연결된 공유 키를 찾는다.
             var keys = jdbc.query("SELECT cache_key FROM novel_catalog_item WHERE snapshot_id=? AND item_id=?",
                     (row, index) -> row.getString(1), id, itemId);
             if (keys.isEmpty())
@@ -311,6 +347,7 @@ public class CatalogStore {
             String key = keys.getFirst();
             String target = id + ":" + itemId;
             transaction.executeWithoutResult(status -> {
+                // 멱등 키가 이전에 가리켰던 대상을 먼저 확인해 같은 요청에 새 시도가 생기지 않게 한다.
                 var prior = jdbc.query("SELECT target_key FROM novel_catalog_retry WHERE actor_id=? AND request_key=?",
                         (row, index) -> row.getString(1), actor, requestKey);
                 if (!prior.isEmpty()) {
@@ -318,6 +355,7 @@ public class CatalogStore {
                         throw new NovelProblem("IDEMPOTENCY_CONFLICT", 409);
                     return;
                 }
+                // 새 요청에 대해서만 재시도 제한을 검증하고 명령과 상태 전이를 같은 트랜잭션에서 저장한다.
                 Integer exhausted = jdbc.queryForObject(
                         "SELECT COUNT(*) FROM novel_catalog_translation WHERE cache_key=? AND state='FAILED' AND attempt_count>=3",
                         Integer.class, key);
@@ -336,10 +374,16 @@ public class CatalogStore {
         });
     }
 
+    /**
+     * 계정의 카탈로그를 취소 상태로 표시하고 갱신된 상태를 반환한다.
+     * 공유 번역의 다른 구독자는 기존 작업을 계속 조회할 수 있다.
+     */
     public synchronized CatalogModels.Snapshot cancel(long actor, String id) {
         // 탈퇴 접수와 같은 사용자 잠금 안에서 쓰기 전체를 확정한다.
         return withActiveActor(actor, () -> {
             page(actor, id);
+
+            // 계정 소유를 먼저 확인하고 아직 취소되지 않은 스냅샷의 순서를 갱신한다.
             jdbc.update(
                     "UPDATE novel_catalog_snapshot SET cancelled=TRUE,event_sequence=event_sequence+1 WHERE snapshot_id=? AND cancelled=FALSE",
                     id);
@@ -347,6 +391,10 @@ public class CatalogStore {
         });
     }
 
+    /**
+     * 계정의 카탈로그에서 만료된 대기·실행 상태를 정리하고 최신 스냅샷을 반환한다.
+     * @return 기존 작업과 이미 도착한 작품의 일관된 상태
+     */
     public synchronized CatalogModels.Snapshot snapshot(long actor, String id) {
         page(actor, id);
         // 프로세스 중단으로 끝나지 않은 lease를 실패로 노출한다. GET에서는 새 유료 작업을 제출하지 않는다.
@@ -361,6 +409,8 @@ public class CatalogStore {
                 if (changed == 1)
                     publish(key);
             }
+
+            // 대기 만료를 정리한 뒤 실행 소유권이 끝난 항목을 실패로 확정해 늦은 결과의 반영을 막는다.
             var abandoned = jdbc.query(
                     "SELECT t.cache_key FROM novel_catalog_translation t JOIN novel_catalog_item i ON i.cache_key=t.cache_key WHERE i.snapshot_id=? AND t.state='RUNNING' AND t.lease_until<?",
                     (row, index) -> row.getString(1), id, System.currentTimeMillis());
@@ -372,9 +422,12 @@ public class CatalogStore {
                     publish(key);
             }
         });
+
+        // 만료 전이를 먼저 끝낸 뒤 같은 저장 상태의 스냅샷과 항목 순서를 조합한다.
         return transaction.execute(status -> snapshotInTransaction(actor, id));
     }
 
+    // 같은 스냅샷 잠금에서 진행 번호, 상태 집계와 실제 도착한 작품만 읽는다.
     private CatalogModels.Snapshot snapshotInTransaction(long actor, String id) {
         // 도착 번호와 본문을 같은 snapshot lock 아래 읽어 cursor보다 새로운 본문이 앞서가지 않게 한다.
         jdbc.queryForObject(
@@ -387,6 +440,7 @@ public class CatalogStore {
                 "SELECT i.*,t.state,t.source_json,t.result_json,t.error_code FROM novel_catalog_item i JOIN novel_catalog_translation t ON t.cache_key=i.cache_key WHERE i.snapshot_id=? ORDER BY CASE WHEN i.arrival_sequence IS NULL THEN 1 ELSE 0 END,i.arrival_sequence,i.source_position",
                 row
                 -> {
+                    // 완료·실패 집계에는 모든 연결 항목이 포함된다. 아직 도착 번호가 없는 항목은 표시 목록에는 넣지 않는다.
                     counts[0]++;
                     String state = row.getString("state");
                     if (state.equals("READY"))
@@ -408,6 +462,8 @@ public class CatalogStore {
                             row.getBoolean("cached")));
                 },
                 id);
+
+        // 모든 상태를 모은 뒤 취소를 우선 반영하고 완료·부분 완료·진행 중을 구분한다.
         String state = page.cancelled()              ? "CANCELLED"
                 : counts[1] == counts[0]             ? "SUCCEEDED"
                 : counts[1] + counts[2] == counts[0] ? "PARTIAL"
@@ -417,6 +473,7 @@ public class CatalogStore {
                 page.source().sourceFetchMs());
     }
 
+    // 계정 범위에서 스냅샷과 저장된 선택 조건을 읽는다. 해당 계정에 스냅샷이 없으면 404로 종료한다.
     private Page page(long actor, String id) {
         var pages = jdbc.query("SELECT * FROM novel_catalog_snapshot WHERE snapshot_id=? AND actor_id=?",
                 (row, index)
@@ -437,6 +494,7 @@ public class CatalogStore {
             publishToSnapshot(id, key);
     }
 
+    // 공유 결과의 상태 전이를 스냅샷 순번에 반영한다. 작품의 최초 도착 번호는 반복 처리에서 보존한다.
     private void publishToSnapshot(String id, String key) {
         // row update가 snapshot의 도착 번호 할당을 직렬화한다. retry는 기존 번호를 유지한다.
         jdbc.update("UPDATE novel_catalog_snapshot SET event_sequence=event_sequence+1 WHERE snapshot_id=?", id);
@@ -444,6 +502,8 @@ public class CatalogStore {
                 "SELECT event_sequence FROM novel_catalog_snapshot WHERE snapshot_id=?", Long.class, id);
         String state =
                 jdbc.queryForObject("SELECT state FROM novel_catalog_translation WHERE cache_key=?", String.class, key);
+
+        // 전체 진행 번호는 상태 변경 시 증가하지만 항목 도착 번호는 성공 또는 실패가 확정된 경우에만 기록한다.
         if (List.of("READY", "FAILED").contains(state)) {
             jdbc.update(
                     "UPDATE novel_catalog_item SET arrival_sequence=COALESCE(arrival_sequence,?) WHERE snapshot_id=? AND cache_key=?",

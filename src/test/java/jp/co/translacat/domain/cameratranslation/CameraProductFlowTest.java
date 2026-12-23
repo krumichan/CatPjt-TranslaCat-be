@@ -58,7 +58,7 @@ class CameraProductFlowTest {
     private CameraOcrJobs jobs;
     private MockMvc http;
 
-    /** 운영 SQL의 타입·정렬 지정만 H2에 맞춰 고립된 작업 DB를 준비한다. */
+    /** 운영 DDL을 H2에 맞춰 적재하고 두 합성 계정, OCR 대역과 단독 MVC 진입점을 초기화한다. */
     @BeforeEach
     void setUp() throws Exception {
         var dataSource = new DriverManagerDataSource(
@@ -67,10 +67,12 @@ class CameraProductFlowTest {
         jdbc.execute("create table `user` (id bigint primary key, account_state varchar(32))");
         jdbc.update("insert into `user` values (1,'ACTIVE'),(2,'ACTIVE')");
 
+        // 실제 테이블 정의를 사용하되 H2가 지원하지 않는 문자셋·정렬 옵션만 제거한다.
         String ddl = Files.readString(Path.of("scripts/sql/20261122_camera_ocr_jobs.sql"))
                 .replace(" CHARACTER SET ascii COLLATE ascii_bin", "");
         jdbc.execute(ddl);
 
+        // 계정 행과 작업 스키마를 만든 다음 실제 암복호화·저장 경로에 고정 키와 AI 대역을 넣는다.
         var cipher = new CameraOcrCipher(Base64.getEncoder().encodeToString(new byte[32]));
         ai = mock(CameraTranslationAi.class);
         jobs = new CameraOcrJobs(new CameraOcrStore(jdbc), ai, cipher, new AccountDataLifecycleAccess(jdbc),
@@ -79,6 +81,8 @@ class CameraProductFlowTest {
                 .setControllerAdvice(new CameraTranslationErrors())
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .build();
+
+        // MVC와 인증 해석기를 연결한 뒤 테스트의 최초 호출 계정을 지정한다.
         authenticate(OWNER);
     }
 
@@ -203,14 +207,14 @@ class CameraProductFlowTest {
         assertThatThrownBy(jobs::requireReady).isInstanceOf(org.springframework.dao.DataAccessException.class);
     }
 
-    // 합성 사용자 ID 외의 인증 정보를 사용하지 않는다.
+    // 합성 사용자 ID를 현재 스레드의 인증 컨텍스트에 등록해 MVC가 계정 소유권을 검사하게 한다.
     private static void authenticate(long owner) {
         User user = mock(User.class);
         when(user.getId()).thenReturn(owner);
         SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken(new UserPrincipal(user), ""));
     }
 
-    // 공유 OCR v1의 문서 예제와 동일한 픽셀·영역 값에 클라이언트 ID만 대입한다.
+    // 공유 OCR v1의 픽셀·영역 구조에 테스트 이미지 ID를 대입한 JsonNode를 반환한다.
     private JsonNode sharedOcrExample() throws Exception {
         return json.readTree("""
                 {"schemaVersion":1,"imageId":"%s",
@@ -223,17 +227,19 @@ class CameraProductFlowTest {
                 """.formatted(INPUT_ID));
     }
 
-    // 사용자가 보낸 원본 파일을 사용하지 않고 정상 PNG를 만든다.
+    // 인식 응답 fixture와 크기가 같은 무채색 PNG를 이미지 메모리에서 생성해 바이트로 반환한다.
     private static byte[] png() throws Exception {
         var output = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(768, 1440, BufferedImage.TYPE_BYTE_GRAY), "png", output);
         return output.toByteArray();
     }
 
-    // 실제 공개 multipart 요청에 필요한 값만 전달한다.
+    // PNG와 클라이언트 이미지 ID·원어·멱등 키를 공개 OCR 접수 형식으로 묶는다.
     private static MockMultipartHttpServletRequestBuilder cropRequest(byte[] png, UUID key, UUID imageId) {
         var request = multipart(OCR_PATH)
                 .file(new MockMultipartFile("image", "fixture.png", "image/png", png));
+
+        // 업로드에 원본 이름을 넣지 않고 요청 메타데이터와 재전송 키를 따로 지정한다.
         request.param("imageId", imageId.toString());
         request.param("sourceLanguage", "ja");
         request.header("Idempotency-Key", key.toString());

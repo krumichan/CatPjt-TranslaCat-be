@@ -85,7 +85,8 @@ class ImageTranslationAssets {
                 supplied.getBytes(StandardCharsets.US_ASCII));
     }
 
-    // 완전히 전송한 동일 크기만 저장하며, 이미 고정된 원본은 항상 그대로 유지한다.
+    // 업로드 스트림의 길이를 검증해 작업이 활성인 동안만 원본으로 확정한다.
+    // 기존 객체가 있으면 내용이 동일한 경우만 성공하며, 저장·전송 오류는 IOException으로 전파한다.
     void put(UUID job, UUID object, InputStream source, long expectedBytes) throws IOException {
         Path temp = Files.createTempFile(scratch, "image-", ".part");
         try {
@@ -113,13 +114,17 @@ class ImageTranslationAssets {
         }
     }
 
-    // 삭제 접수 및 취소 이후의 작업은 이미 받은 본문을 남기지 않는다.
+    // 받은 임시 파일을 작업과 계정이 모두 활성일 때만 원본으로 공개한다.
+    // 작업의 소유권과 상태를 잠금 아래 다시 확인하며 실제 저장 오류는 IOException으로 전달한다.
     private void publishWhileActive(UUID job, UUID object, Path incoming) throws IOException {
         try {
             store.transaction(() -> {
+                // 잠금 밖에서 파일 전송이 진행되는 동안 삭제·취소가 들어올 수 있어 객체를 만들기 직전에 작업을 다시 확인한다.
                 var current = store.lockWritableJob(job);
-                if (current == null || current.expiresAt <= ImageTranslationJobs.now()
-                        || current.status == JobStatus.CANCELLED || current.status == JobStatus.EXPIRED) {
+                if (current == null
+                        || current.expiresAt <= ImageTranslationJobs.now()
+                        || current.status == JobStatus.CANCELLED
+                        || current.status == JobStatus.EXPIRED) {
                     throw new RequestFailure(HttpStatus.NOT_FOUND, "NOT_FOUND");
                 }
                 try {
@@ -134,12 +139,14 @@ class ImageTranslationAssets {
         }
     }
 
-    // 보호 중인 객체를 원자적으로 생성한다. 이미 존재하면 같은 바이트만 허용한다.
+    // 호출자가 작업 잠금을 잡은 상태에서 검증한 임시 파일을 지정 객체로 저장한다.
+    // 두 저장 방식 모두 새 객체만 생성하고, 이미 저장된 동일 내용은 재시도로 승인한다.
     private void publish(UUID job, UUID object, Path incoming) throws IOException {
         if (s3 != null) {
             putS3(job, object, incoming);
             return;
         }
+        // 로컬 저장소에서는 임시 파일을 대상으로 원자적 링크를 만들어 일부만 기록된 파일이 보이지 않게 한다.
         Path target = localPath(job, object);
         Files.createDirectories(target.getParent());
         try {
@@ -149,7 +156,7 @@ class ImageTranslationAssets {
         }
     }
 
-    // 작업의 객체가 이미 완전히 준비됐는지 확인한다.
+    // 지정한 비공개 원본의 존재 여부를 반환한다. 미존재 이외의 원격 오류는 호출자에게 전파한다.
     boolean exists(UUID job, UUID object) {
         if (s3 == null) {
             return Files.isRegularFile(localPath(job, object));
@@ -173,10 +180,12 @@ class ImageTranslationAssets {
         return s3.getObject(request -> request.bucket(bucket).key(key(job, object)));
     }
 
-    // 만료된 작업의 전용 경로만 제거하며, 이미 없는 객체의 제거도 성공한다.
+    // 작업 ID의 비공개 객체만 제거하며 이미 비어 있거나 없는 작업 경로도 성공으로 처리한다.
+    // 저장소 작업이 실패하면 정리 워커가 같은 작업을 재시도할 수 있도록 오류를 전파한다.
     void removeJob(UUID job) throws IOException {
         if (s3 != null) {
             String prefix = PREFIX + job + "/";
+            // 접두어로 목록을 제한하고 응답 결과의 키가 같은 범위에 속하는지 다시 확인한 뒤 삭제한다.
             for (var page : s3.listObjectsV2Paginator(request -> request.bucket(bucket).prefix(prefix))) {
                 for (var object : page.contents()) {
                     if (object.key().startsWith(prefix)) {
@@ -190,6 +199,7 @@ class ImageTranslationAssets {
         Path jobRoot = localRoot.resolve(job.toString()).normalize();
         if (jobRoot.getParent().equals(localRoot) && Files.isDirectory(jobRoot)) {
             try (var paths = Files.walk(jobRoot)) {
+                // 작업 루트가 확인된 경우에만 자식 경로부터 지워 디렉터리 제거 순서를 맞춘다.
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
                     Files.deleteIfExists(path);
                 }
@@ -211,7 +221,7 @@ class ImageTranslationAssets {
         }
     }
 
-    // 저장소에서도 이미 존재하는 객체의 덮어쓰기를 거절한다.
+    // 비공개 버킷에 아직 없는 객체만 업로드한다. 선행 업로드가 이미 객체를 고정했다면 두 내용이 같은지 확인한다.
     private void putS3(UUID job, UUID object, Path incoming) throws IOException {
         try {
             s3.putObject(request -> request.bucket(bucket).key(key(job, object)).ifNoneMatch("*"),
@@ -224,7 +234,7 @@ class ImageTranslationAssets {
         }
     }
 
-    // 전체 파일을 메모리에 올리지 않고 입력을 해시한다.
+    // 호출자가 연 입력 스트림의 현재 위치부터 끝까지 순차 해시해 SHA-256 바이트를 반환한다. 스트림은 호출자가 닫는다.
     private static byte[] digest(InputStream input) throws IOException {
         MessageDigest digest = digest();
         byte[] buffer = new byte[8192];
@@ -253,7 +263,7 @@ class ImageTranslationAssets {
         return PREFIX + job + "/" + object;
     }
 
-    // 호출마다 독립적인 HMAC 인스턴스로 해당 권한의 바이트를 서명한다.
+    // 요청 메서드와 작업·객체 ID 및 만료에 결합된 서명을 URL-safe 문자열로 반환한다. 서명기 구성 오류는 상태 예외로 전달한다.
     private String signature(String method, UUID job, UUID object, long deadline) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
@@ -266,14 +276,17 @@ class ImageTranslationAssets {
         }
     }
 
-    // 서명 URL은 요청 Host 헤더 대신 설정된 HTTPS origin 또는 개발 loopback에만 발급한다.
+    // 설정값에서 서명 링크 발급에 사용할 HTTPS 또는 개발용 loopback origin만 얻는다. 잘못된 구성은 기동 전에 예외로 드러낸다.
     private static String requireOrigin(String value) {
         URI origin = URI.create(value);
         boolean https = "https".equals(origin.getScheme());
         boolean loopback = "http".equals(origin.getScheme())
                 && ("127.0.0.1".equals(origin.getHost()) || "localhost".equals(origin.getHost()));
-        if ((!https && !loopback) || origin.getHost() == null || origin.getRawUserInfo() != null
-                || origin.getRawQuery() != null || origin.getRawFragment() != null
+        if ((!https && !loopback)
+                || origin.getHost() == null
+                || origin.getRawUserInfo() != null
+                || origin.getRawQuery() != null
+                || origin.getRawFragment() != null
                 || (!origin.getRawPath().isEmpty() && !origin.getRawPath().equals("/"))) {
             throw new IllegalArgumentException("Image translation public origin is invalid");
         }

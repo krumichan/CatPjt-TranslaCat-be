@@ -12,7 +12,9 @@ import java.time.Instant;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class GoogleAuthIntent {
-    @Id @Column(name = "token_hash", length = 64) private String tokenHash;
+    @Id
+    @Column(name = "token_hash", length = 64)
+    private String tokenHash;
 
     @Column(name = "user_id", nullable = false) private Long userId;
 
@@ -24,6 +26,7 @@ public class GoogleAuthIntent {
 
     @Column(name = "consumed_at") private Instant consumedAt;
 
+    // 사용자·목적·만료를 두 해시와 연결한 Google 요청 레코드를 만든다. 원문 토큰과 nonce는 호출자가 전달한다.
     static GoogleAuthIntent create(
             String token, Long userId, GoogleAuthPurpose purpose, String nonce, Instant expiresAt) {
         GoogleAuthIntent intent = new GoogleAuthIntent();

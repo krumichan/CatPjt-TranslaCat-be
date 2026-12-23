@@ -6,6 +6,8 @@ import lombok.experimental.UtilityClass;
 public class VoiceErrorCode {
     public static final String FEATURE_DISABLED = "VOICE_FEATURE_DISABLED";
     public static final String ROLE_NOT_ALLOWED = "VOICE_ROLE_NOT_ALLOWED";
+    public static final String FREE_UNAVAILABLE = "VOICE_FREE_UNAVAILABLE";
+    public static final String FREE_ACTION_UNAVAILABLE = "VOICE_FREE_ACTION_UNAVAILABLE";
     public static final String REQUEST_INVALID = "VOICE_INVALID_REQUEST";
     public static final String LANGUAGE_UNSUPPORTED = "VOICE_UNSUPPORTED_LANGUAGE";
     public static final String SOURCE_LANGUAGE_INVALID = "VOICE_INVALID_SOURCE_LANGUAGE";

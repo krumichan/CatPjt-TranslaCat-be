@@ -10,6 +10,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class SpendingAnalysisSavingsTest {
+    // 지출 금액·거래명·메모를 그대로 파싱한 단일 합성 구매를 반환한다.
     private AccountBookTransactionResponseDto purchase(String amount, String title, String memo) throws Exception {
         return JsonMapper.builder().findAndAddModules().build().readValue(
                 "{\"id\":1,\"accountBookId\":1,\"type\":\"EXPENSE\",\"amount\":\"" + amount + "\",\"title\":\"" + title
@@ -17,11 +18,13 @@ class SpendingAnalysisSavingsTest {
                 AccountBookTransactionResponseDto.class);
     }
 
+    // 의도적으로 과장된 공급자 금액을 담은 제안을 반환한다. 계산에 사용할 제안 종류만 입력받는다.
     private SavingsScenario proposal(String kind) {
         return new SavingsScenario("999999", "999999", "999999", "999999", "0", 9999, 9999, 0, 0, kind,
                 "선택 구매의 일부를 조정하는 가정");
     }
 
+    // 공급자의 제안 금액과 다른 실제 영수증 금액에서 감축·대체 비용·절감 범위를 계산하는지 확인한다.
     @Test
     void ignoresProviderAmountsAndSubtractsReplacementCost() throws Exception {
         // 준비: 실제 구매 근거와 다른 공급자 금액을 보낸다.
@@ -39,9 +42,10 @@ class SpendingAnalysisSavingsTest {
         assertThat(result.upper()).isEqualTo("1000");
     }
 
+    // 정수 안전 범위를 넘는 세 자리 소수 거래에서도 원금과 절감 기대값의 정밀도가 유지되는지 확인한다.
     @Test
     void preservesLargeDecimalAmountsWithoutFloatingPoint() throws Exception {
-        // 준비
+        // 소수점 아래 셋째 자리가 있는 큰 금액으로 정수나 부동소수점 반올림 손실을 확인한다.
         var purchases = List.of(purchase("9007199254740993.125", "장식", "추가 장식 구매"));
 
         // 실행
@@ -52,6 +56,7 @@ class SpendingAnalysisSavingsTest {
         assertThat(result.estimate()).isEqualTo("765611936652984.416");
     }
 
+    // 부분 기간·불명확 지출·보호 지출 및 식사가 섞인 거래에는 절감 추정 값을 제공하지 않는지 확인한다.
     @Test
     void partialUnknownProtectedAndMixedMealPurchasesHaveNoForecast() throws Exception {
         // 준비
@@ -70,9 +75,10 @@ class SpendingAnalysisSavingsTest {
                 .isNull();
     }
 
+    // 같은 금액의 탄산 음료는 계산에 사용하고 대량 생수는 음료 대체 대상에서 제외하는지 확인한다.
     @Test
     void knownSoftDrinksAndWaterAreDistinguishedByContents() throws Exception {
-        // 준비
+        // 금액은 동일하게 두고 품목명과 내용만 달리해 음료 유형으로 판단하는지 검사한다.
         var cola = purchase("10000", "Amazon コカ・コーラ", "コカ・コーラ ゼロ 24本");
         var water = purchase("10000", "Amazon 天然水", "天然水 24本");
 
@@ -82,6 +88,7 @@ class SpendingAnalysisSavingsTest {
         assertThat(SpendingAnalysisSavings.calculate(proposal("DRINK_REPLACEMENT"), List.of(water), 0, false)).isNull();
     }
 
+    // 메모가 없어도 이름이 명확한 음료는 계산하고 같은 단어를 포함한 도구는 제외하는지 확인한다.
     @Test
     void namedDrinkWithoutMemoCanBeEstimatedButAnAccessoryCannot() throws Exception {
         // 준비: 실제 메뉴 이름과 같은 메뉴 이름이 붙은 도구를 구분한다.

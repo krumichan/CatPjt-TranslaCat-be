@@ -34,6 +34,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class NovelEnglishDetailTest {
+    // 영어 작품 상세는 저장된 한국어의 변경 없이 원문과 영어 표시 상태를 반환하고 번역이나 저장을 시작하지 않는다.
     @Test
     void englishDetailKeepsSourceAndNeverGeneratesOrOverwritesKoreanMetadata() throws Exception {
         // 준비: 새 상세 원문에도 한국어 자동 번역 경로가 호출되지 않아야 한다.
@@ -63,6 +64,8 @@ class NovelEnglishDetailTest {
                                                 .title(TranslationUnit.of("第一話"))
                                                 .build()))
                                 .build());
+
+        // 원문 수집을 설정한 후 모델 요청·작품 저장을 대역으로 감시해 조회 범위를 구별한다.
         var ruby = mock(NovelRubyFormatter.class);
         when(ruby.markup(anyString())).thenAnswer(call -> call.getArgument(0));
         var executor = mock(TranslationExecutor.class);
@@ -84,9 +87,12 @@ class NovelEnglishDetailTest {
         assertThat(detail.title().getKo()).isNull();
         assertThat(detail.episodes().getFirst().getTitle().getTargetLanguage()).isEqualTo("en");
         assertThat(title.getKo()).isEqualTo("기존 한국어");
+
+        // 영어 응답과 기존 한국어 값을 비교한 다음 작업과 저장이 발생하지 않았는지 확인한다.
         verifyNoInteractions(executor, saver, episodeSaver, episodes, recent);
     }
 
+    // 완료한 영어 메타데이터를 같은 원문·용어집·정책 요청에만 재사용한다. 기존 원문 응답을 수정하지 않는다.
     @Test
     void detailSharesOnlyReadyEnglishMetadataWithTheSameSourceGlossaryAndCurrentPolicy() throws Exception {
         // 준비: 실제 저장소에 완료된 영어 목록 결과를 저장한다.
@@ -110,6 +116,8 @@ class NovelEnglishDetailTest {
                 json.writeValueAsString(Map.of(
                         "title", "A cat", "author", "An author", "synopsis", "A synopsis", "statusText", "A status")),
                 "trace", "{}", 1L);
+
+        // 실제 완료 행을 저장한 다음 계정별 용어 조회를 대체해 동일 조건의 공유 결과를 확인한다.
         var repository = mock(NovelRepository.class);
         when(repository.glossary(any(), anyLong(), eq("en")))
                 .thenReturn(new NovelRepository.Glossary("empty-v1", Map.of(), "en"));
@@ -122,6 +130,8 @@ class NovelEnglishDetailTest {
         // 실행
         var ready = reader.english(page, "syosetu", "n123aa", 7L);
         var otherActor = reader.english(page, "syosetu", "n123aa", 8L);
+
+        // 두 계정의 일치 조건을 실행한 뒤 원문·문맥·사전·정책을 하나씩 바꿔 공유 경계를 검증한다.
         var changedSource = catalogs.readyMetadata("syosyetu", "n123aa", Map.of("title", "犬"), Map.of(), policy);
         var changedContext = catalogs.readyMetadata(
                 "syosyetu", "n123aa", Map.of("title", "猫", "author", "別の作者"), Map.of(), policy);

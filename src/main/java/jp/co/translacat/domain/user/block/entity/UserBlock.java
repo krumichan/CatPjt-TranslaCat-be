@@ -91,6 +91,7 @@ public class UserBlock extends BaseAuditable {
         this.deletedAt = null;
     }
 
+    // 차단을 새로 만들기 전에 두 사용자 엔티티와 ID를 요구하며 자신의 계정에 대한 차단을 거부한다.
     private static void validateUsers(User blockerUser, User blockedUser) {
         if (blockerUser == null || blockedUser == null) {
             throw new BusinessException("차단 관계 사용자를 찾을 수 없습니다.", "USER_NOT_FOUND");

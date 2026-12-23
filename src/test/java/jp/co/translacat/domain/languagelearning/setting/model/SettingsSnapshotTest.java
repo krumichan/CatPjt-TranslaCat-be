@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SettingsSnapshotTest {
+    // 입력 목록을 수정한 뒤에도 공개 설정 DTO가 기존 유형을 반환하며 노출한 목록도 수정할 수 없는지 검사한다.
     @Test
     void mutableInputListCannotChangeThePublicResponseLater() {
         // 준비

@@ -22,6 +22,7 @@ class SpendingAnalysisHistoryTest {
                 List.of(), comment, generatedAt, "snapshot-at-the-time", id, null, null, "purchase-context-v3", null);
     }
 
+    // 같은 기간의 재분석 두 건을 저장소 재생성 후에도 별도 ID와 기존 코멘트로 최신순 조회할 수 있는지 확인한다.
     @Test
     void samePeriodReanalysisCreatesIndependentSnapshotsAndSurvivesStoreRecreation() {
         // 준비: 실제 H2 저장소에 같은 기간의 두 결과를 순서대로 저장한다.
@@ -50,9 +51,10 @@ class SpendingAnalysisHistoryTest {
         assertThat(reopened.find(2L, first.analysisId())).isEmpty();
     }
 
+    // 가계부 접근이 거부되면 목록·상세 분석 이력을 읽기 전에 모두 실패하는지 확인한다.
     @Test
     void historyIsNeverReadBeforeAccountBookAccessCheck() {
-        // 준비
+        // 읽기 저장소와 접근 검사를 분리하고 접근 검사가 먼저 실패하도록 고정한다.
         var access = mock(AccountBookAccessService.class);
         var store = mock(SpendingAnalysisHistoryStore.class);
         when(access.getAccessibleAccountBook(3L, 7L)).thenThrow(new IllegalArgumentException("No access"));
@@ -65,9 +67,10 @@ class SpendingAnalysisHistoryTest {
         verifyNoInteractions(store);
     }
 
+    // 이전 시점의 분석에 나중 기간의 보고서를 문맥으로 포함하지 않는지 확인한다.
     @Test
     void previousAdviceDoesNotLeakLaterOrOverlappingPeriodsIntoPastAnalysis() {
-        // 준비
+        // 조회하면 10월 보고서만 반환되도록 대역을 만들고 분석 시작일을 그보다 앞에 둔다.
         var access = mock(AccountBookAccessService.class);
         var store = mock(SpendingAnalysisHistoryStore.class);
         when(store.list(1L, 0, 50)).thenReturn(List.of(response(UUID.randomUUID().toString(), Instant.now(), null)));

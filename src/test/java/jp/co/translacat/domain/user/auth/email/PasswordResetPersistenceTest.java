@@ -126,6 +126,7 @@ class PasswordResetPersistenceTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager manager;
 
+    // 테스트 발송 목록과 의존 인증 행을 정리해 독립 DB에 새 일일 발송 한도를 마련한다.
     @BeforeEach
     void prepare() {
         // 준비: 새 H2 테스트 데이터만 사용하며 SMTP와 외부 인증은 호출하지 않는다.
@@ -139,6 +140,7 @@ class PasswordResetPersistenceTest {
         jdbc.update("insert into auth_email_quota (id, quota_date, reserved_count) values (1, current_date, 0)");
     }
 
+    // 비밀번호 복구가 현재 사용자 증명과 기존·신규 세션을 폐기하고 다른 사용자 접근은 유지하는지 검증한다.
     @Test
     void resetConsumesProofChangesHashAndRevokesSessionsIncludingLegacyWhileOtherUserRemainsValid() {
         // 준비
@@ -151,6 +153,8 @@ class PasswordResetPersistenceTest {
         stored.setToken(oldRefresh);
         stored.setExpireDate(LocalDateTime.now().plusDays(1));
         legacy.saveAndFlush(stored);
+
+        // 다른 사용자 토큰을 함께 준비해 재설정의 폐기 범위가 대상 계정으로 제한되는지 검사한다.
         User other = local("other@example.invalid", "reset-other");
         String otherAccess = jwt.generateAccessToken(other.getId(), other.getEmail());
         String proof = resetProof(EMAIL);
@@ -173,10 +177,13 @@ class PasswordResetPersistenceTest {
                 .isInstanceOf(AuthException.class);
         assertThat(jwt.getAccessId(otherAccess)).isEqualTo(other.getId());
         assertThatThrownBy(() -> reset.complete(EMAIL, proof, OLD)).isInstanceOf(AuthException.class);
+
+        // 이전 증명과 토큰이 폐기된 뒤 최신 비밀번호로 새 로그인은 가능해야 한다.
         var fresh = tokens.createAfterPasswordAuthentication(changed, changed.getPassword());
         assertThat(jwt.getAccessId(fresh.getAccessToken())).isEqualTo(user.getId());
     }
 
+    // 상위 트랜잭션을 실패시키면 비밀번호와 증명 소비·세션 폐기가 함께 롤백되는지 검증한다.
     @Test
     void failedSurroundingTransactionRollsBackPasswordProofAndRevocationsTogether() {
         // 준비
@@ -198,6 +205,7 @@ class PasswordResetPersistenceTest {
         assertThat(passwords.matches(NEW, users.findById(user.getId()).orElseThrow().getPassword())).isTrue();
     }
 
+    // 계정이 없거나 Google 전용인 주소도 같은 모양의 응답을 받지만 기존 비밀번호 복구 권한을 얻을 수 없는지 검증한다.
     @Test
     void unknownAndGoogleOnlyEmailsGetSameChallengeButCannotAddOrResetPassword() {
         // 준비
@@ -214,6 +222,8 @@ class PasswordResetPersistenceTest {
         String googleProof =
                 verification.verifyPasswordReset(googleChallenge.challengeId(), sender.codes.get(googleEmail))
                         .verificationToken();
+
+        // 코드 검증까지 마친 뒤 같은 주소의 계정을 만들어 과거 증명에 소유자가 다시 연결되지 않는지 확인한다.
         User createdLater = local(absent, "later");
 
         // 검증: 코드 발송 후 새로 만들어진 계정이나 Google 전용 계정으로 증명을 옮기지 않는다.
@@ -227,6 +237,7 @@ class PasswordResetPersistenceTest {
         assertThat(users.findById(google.getId()).orElseThrow().getPassword()).isNull();
     }
 
+    // 가입·복구 목적 또는 이메일이 달라지면 코드를 확인하거나 증명을 소비할 수 없는지 검증한다.
     @Test
     void codesAndProofsCannotCrossRegistrationAndRecoveryOrMoveBetweenEmails() {
         // 준비
@@ -240,10 +251,11 @@ class PasswordResetPersistenceTest {
         String proof =
                 verification.verifyPasswordReset(challenge.challengeId(), sender.codes.get(EMAIL)).verificationToken();
         assertThatThrownBy(() -> reset.complete("other@example.invalid", proof, NEW)).isInstanceOf(AuthException.class);
+
+        // 복구 증명의 주소 범위를 확인한 후 가입 경로에서 반대 방향의 목적 교차도 거절되는지 확인한다.
         var registration = verification.sendRegistration("signup@example.invalid");
-        assertThatThrownBy(()
-                                   -> verification.verifyPasswordReset(
-                                           registration.challengeId(), sender.codes.get("signup@example.invalid")))
+        assertThatThrownBy(() -> verification.verifyPasswordReset(
+                registration.challengeId(), sender.codes.get("signup@example.invalid")))
                 .isInstanceOf(AuthException.class);
         String registrationProof =
                 verification.verify(registration.challengeId(), sender.codes.get("signup@example.invalid"))
@@ -252,6 +264,7 @@ class PasswordResetPersistenceTest {
         reset.complete(EMAIL, proof, NEW);
     }
 
+    // 복구 이전에 비밀번호를 대조한 사용자가 오래된 해시로 새 세션을 발급받지 못하는지 검증한다.
     @Test
     void passwordCheckCompletedBeforeResetCannotCreateNewSessionAfterReset() {
         // 준비: 인증 시점의 detached 사용자와 해시를 보존한다.
@@ -268,6 +281,7 @@ class PasswordResetPersistenceTest {
         assertThat(sessions.count()).isZero();
     }
 
+    // 동일한 잘못된 증명에 대해 실제 계정과 없는 계정의 복구 오류가 일치하는지 검증한다.
     @Test
     void anonymousInvalidProofDoesNotDistinguishExistingAndMissingAccounts() {
         // 준비
@@ -284,6 +298,7 @@ class PasswordResetPersistenceTest {
         }
     }
 
+    // 재설정 직전에 승인된 모바일 교환을 재설정 후 제출하면 정상적인 코드여도 세션이 생성되지 않는지 검증한다.
     @Test
     void approvedMobileHandoffFromBeforeResetCannotMintNewSession() throws Exception {
         // 준비: 실제 PKCE 증명과 승인 행을 만들되 브라우저·Google을 호출하지 않는다.

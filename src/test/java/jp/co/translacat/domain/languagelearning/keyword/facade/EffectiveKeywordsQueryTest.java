@@ -24,6 +24,7 @@ class EffectiveKeywordsQueryTest {
     private final Clock clock = Clock.fixed(Instant.parse("2026-10-15T15:30:00Z"), ZoneOffset.UTC);
     private final LanguageLearningKeywordFacade facade = new LanguageLearningKeywordFacade(keywords, settings, clock);
 
+    // UTC와 도쿄의 날짜 경계가 다를 때 활성 시간대 기준 학습일로 유효 후보를 조회하는지 확인한다.
     @Test
     void currentTimezoneDeterminesDateAndOnlyEffectiveCandidatesAreReturned() {
         // 준비: UTC 날짜와 도쿄 학습일이 다른 시간에 현재 적용 후보만 준비한다.
@@ -44,6 +45,7 @@ class EffectiveKeywordsQueryTest {
         verifyNoMoreInteractions(keywords);
     }
 
+    // 미적용 시간대가 있어도 오늘은 활성 시간대를 쓰고 빈 후보 목록을 그대로 돌려주는지 확인한다.
     @Test
     void pendingTimezoneDoesNotChangeTodaysEffectiveSelection() {
         // 준비: 내일 시간대 변경을 예약했더라도 현재 활성 시간대를 사용한다.
@@ -62,6 +64,7 @@ class EffectiveKeywordsQueryTest {
         verify(setting, never()).pendingTimezone();
     }
 
+    // 저장된 시간대를 해석할 수 없으면 LL과 같은 도쿄 날짜로 후보를 조회하는지 확인한다.
     @Test
     void invalidStoredTimezoneUsesTheSameTokyoDefaultAsLl() {
         // 준비: LL의 기존 저장 시간대 보정 규칙과 같은 날짜를 계산한다.
@@ -73,10 +76,11 @@ class EffectiveKeywordsQueryTest {
         // 실행
         facade.getEffectiveKeywords(123L);
 
-        // 검증
+        // 오류가 난 시간대에서 계산한 날짜를 확인한다. UTC가 아니라 날짜가 이미 넘어간 도쿄 기준이다.
         verify(keywords).candidates(123L, date);
     }
 
+    // 설정 오류를 받은 경우 키워드 조회가 진행되지 않고 같은 오류가 반환되는지 확인한다.
     @Test
     void unavailableSettingsAreNotHiddenByAClientDateOrEmptyFallback() {
         // 준비: 활성 시간대를 확인할 수 없으면 후보 요청도 진행하지 않는다.

@@ -28,6 +28,7 @@ class ListeningSessionFacadeActiveTest {
         facade = new ListeningSessionFacade(gateway);
     }
 
+    // LL이 활성 세션 없음으로 응답하면 빈 세션을 담은 비활성 상태가 유지되는지 확인한다.
     @Test
     void returnsInactiveViewWhenNoServerSessionExists() {
         // 준비: 활성 여부 판정과 동기화는 LL이 처리한 동일 응답을 전달한다.
@@ -42,9 +43,10 @@ class ListeningSessionFacadeActiveTest {
         assertThat(result.session()).isNull();
     }
 
+    // LL이 생성 중인 듣기 세션을 활성 상태로 반환하면 상태와 세션 객체가 그대로 전달되는지 확인한다.
     @Test
     void returnsServerSessionWhenActiveSessionExists() {
-        // 준비
+        // 생성 완료 전의 세션을 활성으로 설정해 Core가 LL의 활성 여부를 다시 계산하는지 확인한다.
         LocalDateTime now = LocalDateTime.now();
         ListeningApiContract.SessionView session = new ListeningApiContract.SessionView(-99L, -11L,
                 ListeningSessionStatus.IN_PROGRESS, List.of(ListeningTaskType.DICTATION), 0, 0, 0L, now, now,
@@ -57,7 +59,7 @@ class ListeningSessionFacadeActiveTest {
         // 실행
         ListeningApiContract.ActiveSessionView result = facade.active(7L);
 
-        // 검증
+        // 응답의 활성 플래그와 세션 객체 동일성을 확인한다. 객체를 다시 만들면 상위 서비스의 상태 정보가 빠질 수 있다.
         assertThat(result.active()).isTrue();
         assertThat(result.session()).isSameAs(session);
     }

@@ -19,8 +19,14 @@ public class WebAiConnectionPresenter {
         this.publicOrigin = validateOrigin(publicOrigin);
     }
 
+    /**
+     * LL 연결 응답의 토큰과 계획 ID를 확인해 공개 API 주소와 초기 프롬프트가 붙은 복사본을 반환한다.
+     * 필드 계약이 맞지 않으면 502로 처리한다. 반환값에는 실행에 필요한 계획 토큰이 포함된다.
+     */
     public JsonNode present(JsonNode connection) {
-        if (!connection.path("token").isTextual() || !connection.path("planId").isTextual()
+        // 비밀 토큰을 프롬프트에 삽입하기 전에 필수 필드와 토큰 문자 범위를 검사한다.
+        if (!connection.path("token").isTextual()
+                || !connection.path("planId").isTextual()
                 || !connection.path("token").asText().matches("[A-Za-z0-9._~-]{32,512}")) {
             throw new LanguageLearningServiceException(
                     HttpStatus.BAD_GATEWAY, "LL_WEB_AI_CONTRACT_ERROR", "Web AI 연결 응답 형식이 올바르지 않습니다.");
@@ -32,6 +38,8 @@ public class WebAiConnectionPresenter {
         ObjectNode presented = connection.deepCopy();
         presented.put("promptUrl", promptUrl);
         presented.put("resultUrl", resultUrl);
+
+        // 응답 복사본에 주소를 확정한 뒤 같은 주소와 토큰으로 요청·재시도 안내를 구성한다.
         String schedule = scheduleInstructions(connection.path("plan"));
         presented.put(
                 "bootstrapPrompt", """
@@ -50,6 +58,7 @@ public class WebAiConnectionPresenter {
         return presented;
     }
 
+    // 계획 객체에서 일정에 쓰는 필드만 추려 안내문을 만든다. 계획이 없으면 수동 설정을 안내한다.
     private String scheduleInstructions(JsonNode plan) {
         if (!plan.isObject()) {
             return "Run this plan at the schedule I configure in this AI.";
@@ -58,6 +67,8 @@ public class WebAiConnectionPresenter {
         // 계획명은 명령으로 해석하지 않고 아래 JSON을 일정 데이터로만 사용하게 한다.
         ObjectNode schedule = plan.deepCopy();
         schedule.retain(Set.of("name", "recurrence", "time", "timezone", "weekdays", "monthDays", "includeLastDay"));
+
+        // 추린 일정 값을 JSON으로 붙여 반복 규칙 해석과 저장 성공 판정의 기준을 함께 전달한다.
         return "If this AI supports scheduled tasks, create one using the schedule JSON below. "
                 + "Interpret weekdays as 0=Sunday through 6=Saturday; monthDays are calendar dates, "
                 + "and includeLastDay adds the last day of each month. Skip nonexistent monthly dates. "
@@ -67,6 +78,7 @@ public class WebAiConnectionPresenter {
                 + "Schedule JSON: " + schedule;
     }
 
+    // 공개 API 원점을 정규화한다. 미설정은 빈 값이며, 조건에 맞지 않는 주소는 초기화 시 거부한다.
     private String validateOrigin(String value) {
         if (value == null || value.isBlank()) {
             return "";
@@ -77,14 +89,19 @@ public class WebAiConnectionPresenter {
         } catch (IllegalArgumentException invalid) {
             throw new IllegalStateException("Web AI 공개 API 주소 형식을 확인해 주세요.");
         }
+
+        // URI를 파싱한 뒤 호스트·원점 구성과 스킴을 검사한다. HTTP 예외는 루프백에만 허용한다.
         boolean loopback =
                 uri.getHost() != null && Set.of("localhost", "127.0.0.1", "[::1]", "::1").contains(uri.getHost());
-        if (uri.getHost() == null || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null
+        if (uri.getHost() == null
+                || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null
                 || !(uri.getPath().isEmpty() || uri.getPath().equals("/"))
                 || !("https".equals(uri.getScheme()) || ("http".equals(uri.getScheme()) && loopback))) {
             throw new IllegalStateException(
                     "Web AI 공개 API 주소는 HTTPS 원점이어야 합니다. 로컬에서는 HTTP를 허용합니다.");
         }
+
+        // 검증된 원점의 끝 슬래시를 잘라 고정 API 경로와 바로 연결할 수 있게 한다.
         return value.replaceAll("/+$", "");
     }
 }

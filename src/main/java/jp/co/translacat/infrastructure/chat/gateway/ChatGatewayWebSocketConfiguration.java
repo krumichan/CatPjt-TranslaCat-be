@@ -36,6 +36,10 @@ public class ChatGatewayWebSocketConfiguration {
     }
 
     static final class IngressHandshake implements HandshakeInterceptor {
+        /**
+         * 브라우저 업그레이드 헤더가 중계 계약을 만족하는지 검사한다.
+         * @return 요청을 받아들일 수 있는지 여부. 거부할 때 HTTP 상태를 응답에 기록한다.
+         */
         @Override
         public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response, WebSocketHandler handler,
                 Map<String, Object> attributes) {
@@ -46,6 +50,7 @@ public class ChatGatewayWebSocketConfiguration {
                 response.setStatusCode(HttpStatus.FORBIDDEN);
                 return false;
             }
+            // 헤더 검사를 통과한 경우에만 프로토콜 제안을 해석해 지원하는 STOMP 버전을 확인한다.
             List<String> offered = headers.getOrEmpty("Sec-WebSocket-Protocol")
                                            .stream()
                                            .flatMap(value -> Arrays.stream(value.split(",")))

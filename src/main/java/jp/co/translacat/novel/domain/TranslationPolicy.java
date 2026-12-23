@@ -23,6 +23,12 @@ public final class TranslationPolicy {
                 : INSTRUCTIONS;
     }
 
+    /**
+     * 기본 번역 모드에서 원문 순서대로 연속된 청크를 만든다.
+     * @param segments 순서를 유지할 원문 분절 단위
+     * @return 빈 원문을 제외한 청크 목록
+     * @throws NovelProblem 청크 개수가 허용 범위를 초과한 경우
+     */
     public List<List<SourceEpisode.Segment>> chunks(List<SourceEpisode.Segment> segments) {
         List<List<SourceEpisode.Segment>> result = new ArrayList<>();
         List<SourceEpisode.Segment> current = new ArrayList<>();
@@ -38,9 +44,13 @@ public final class TranslationPolicy {
                 current.clear();
                 tokens = 0;
             }
+
+            // 현재 청크가 꽉 찼다면 다음 청크를 준비한 뒤 새 대상부터 추가한다.
             current.add(segment);
             tokens += estimate;
         }
+
+        // 순회가 끝나면 마지막으로 완성되지 않은 청크를 추가한 뒤 전체 한도를 검사한다.
         if (!current.isEmpty()) {
             result.add(List.copyOf(current));
         }
@@ -82,6 +92,10 @@ public final class TranslationPolicy {
                         target, version(target), SCHEMA_VERSION, glossaryVersion, model, options.fingerprint()));
     }
 
+    /**
+     * 요청한 대상 ID만 응답에 담을 수 있도록 기본 번역 JSON 스키마를 조립한다.
+     * @return ID·본문 요구 조건과 허용 속성을 정의한 스키마 객체
+     */
     public Map<String, Object> schema(List<SourceEpisode.Segment> segments) {
         return Map.of("type", "object", "additionalProperties", false, "required", List.of("items"), "properties",
                 Map.of("items",

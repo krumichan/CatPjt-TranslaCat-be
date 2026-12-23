@@ -30,11 +30,13 @@ public class WebAiExternalController {
         return ResponseUtil.ok(client.externalResult(capability(auth), body));
     }
 
+    // Authorization 헤더에서 형식에 맞는 계획 토큰을 꺼낸다. 누락·형식 오류는 같은 401로 처리한다.
     private String capability(String auth) {
         // 계획의 비밀 토큰은 헤더로만 받고 계정 로그인 JWT를 해석하거나 저장하지 않는다.
         if (auth == null || !auth.startsWith("Bearer ")) {
             throw invalidToken();
         }
+        // Bearer 접두어를 확인한 뒤 토큰을 분리해 허용되는 길이와 문자만 검사한다.
         String token = auth.substring(7);
         if (!token.matches("[A-Za-z0-9._~-]{32,512}")) {
             throw invalidToken();

@@ -66,6 +66,8 @@ class CameraOcrJobs implements AccountDeletionDomainCleanup {
         return Objects.requireNonNull(transactions.execute(status -> {
             requireActive(owner);
             Instant now = Instant.now();
+
+            // 재전송은 새 요청의 호출량 검사보다 먼저 판정해 이미 접수한 결과를 그대로 돌려준다.
             var replay = store.byKey(owner, key, now);
             if (replay.isPresent()) {
                 var saved = replay.get();
@@ -78,6 +80,7 @@ class CameraOcrJobs implements AccountDeletionDomainCleanup {
                 throw new CameraTranslationProblem(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", 5);
             }
 
+            // 만료 키를 제거하고 새 행을 같은 잠금에서 삽입해 병행 요청이 중복 작업을 만들지 않게 한다.
             store.deleteExpiredKey(owner, key, now);
             Instant expires = now.plus(RETENTION);
             store.insert(owner, jobId, key, hash, imageId, language, crop.contentType(), encrypted, now,
@@ -86,12 +89,14 @@ class CameraOcrJobs implements AccountDeletionDomainCleanup {
         }));
     }
 
-    /** 작업 소유자에게만 유효한 상태와 OCR 결과를 반환한다. */
+    /** 활성 소유자에게 기한 안의 상태를 돌려주고, 성공만 복호화한다. 소유권이 없거나 만료된 작업은 찾을 수 없음으로 처리한다. */
     JobView get(long owner, UUID jobId) {
         return Objects.requireNonNull(transactions.execute(status -> {
             // 요청 인증 뒤에 탈퇴가 수락됐으면 이전 결과를 읽지 못하게 한다.
             requireActive(owner);
             var row = store.byId(owner, jobId, Instant.now()).orElseThrow(CameraTranslationProblem::notFound);
+
+            // 소유권·만료를 확인한 뒤 성공 결과만 열어 미완료·실패 작업에는 OCR 본문을 넣지 않는다.
             JsonNode result = null;
             if (row.status() == JobStatus.SUCCEEDED) {
                 try {
@@ -107,6 +112,7 @@ class CameraOcrJobs implements AccountDeletionDomainCleanup {
     /** 입력과 결과를 함께 제거하고 유효한 작업의 반복 취소를 허용한다. */
     void cancel(long owner, UUID jobId) {
         transactions.executeWithoutResult(status -> {
+            // 탈퇴가 승인된 계정의 상태 변경을 먼저 차단한 뒤 소유 작업만 취소한다.
             requireActive(owner);
             Instant now = Instant.now();
             if (!store.cancel(owner, jobId, now) && store.byId(owner, jobId, now).isEmpty()) {
@@ -149,19 +155,22 @@ class CameraOcrJobs implements AccountDeletionDomainCleanup {
         }
     }
 
-    // 유효한 결과만 암호화해 넘기고 시간 안에 복구할 수 있는 일시 장애만 다시 대기시킨다.
+    // 인수 받은 crop을 전체 기한 안에서 인식한다. 검증한 데이터만 암호화해 성공 처리하고, 실패는 재대기 또는 종결한다.
     private void process(Claim claim) {
         Duration remaining = Duration.between(Instant.now(), claim.deadline());
         if (remaining.isNegative() || remaining.isZero()) {
             return;
         }
 
+        // 유효 기한을 확인한 뒤에만 입력을 열고 남은 시간과 호출 상한 중 짧은 값으로 요청한다.
         byte[] result;
         try {
             byte[] image = cipher.open(claim.candidate().id(), INPUT, claim.input());
             var crop = new CameraTranslationInput.Crop(claim.contentType(), image);
             JsonNode recognized = ai.recognize(claim.imageId(), claim.language(), crop,
                     remaining.compareTo(CALL_TIMEOUT) < 0 ? remaining : CALL_TIMEOUT);
+
+            // 요청 이미지와 응답의 계약을 확인한 후 직렬화·암호화해 잘못된 결과가 DB에 공개되지 않게 한다.
             CameraOcrResult.verify(claim.imageId(), recognized);
             byte[] encoded = json.writeValueAsBytes(recognized);
             result = cipher.seal(claim.candidate().id(), RESULT, encoded);
@@ -173,17 +182,20 @@ class CameraOcrJobs implements AccountDeletionDomainCleanup {
             return;
         }
 
+        // CPU·네트워크 처리 이후 현재 토큰으로 성공을 기록해 중간 취소나 만료를 존중한다.
         finish(claim, JobStatus.SUCCEEDED, result, null);
     }
 
-    // 최초 실행의 일시 장애만 같은 전체 작업 기한 안에서 다시 대기시킨다.
+    // 최초 실행의 일시 장애에만 남은 전체 기한을 고려해 동일 작업을 재대기시킨다. 나머지는 범주별 오류로 닫는다.
     private void handleFailure(Claim claim, CameraTranslationAi.FailureKind failure) {
         Instant now = Instant.now();
-        if (failure != CameraTranslationAi.FailureKind.INVALID && claim.attempt() == 1
+        if (failure != CameraTranslationAi.FailureKind.INVALID
+                && claim.attempt() == 1
                 && now.plusSeconds(1).isBefore(claim.deadline())) {
             finish(claim, JobStatus.QUEUED, null, null);
             return;
         }
+        // 재시도할 수 없으면 upstream 메시지 대신 클라이언트가 처리할 고정 오류를 저장한다.
         String code = switch (failure) {
             case INVALID -> "OCR_DECODE_FAILED";
             case TIMEOUT -> "OCR_DEADLINE_EXCEEDED";
@@ -239,6 +251,8 @@ class CameraOcrJobs implements AccountDeletionDomainCleanup {
             if (!store.provisioned()) {
                 return true;
             }
+
+            // 카메라 SQL이 설치된 경우 삭제 접수 상태를 잠근 다음에만 계정 행 전체를 지운다.
             if (!accounts.lockDeletionAccepted(operation.userId())) {
                 return false;
             }

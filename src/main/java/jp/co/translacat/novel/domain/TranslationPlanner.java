@@ -25,6 +25,14 @@ public final class TranslationPlanner {
         return planResolved(source, TranslationLengthPolicy.resolve(source, options), hasGlossary);
     }
 
+    /**
+     * 미리 결정한 번역 정책을 사용해 원문 분절 단위를 순서대로 실행 청크로 구성한다.
+     * @param source 번역 대상 원문 버전과 분절 단위
+     * @param selection 동일 원문에 확정된 길이 및 실행 정책
+     * @param hasGlossary 문맥 선택에서 용어집을 고려할지 여부
+     * @return 실행 청크, 실제 동시성, 참조 문맥과 계획의 정책 지문
+     * @throws NovelProblem 원문·정책이 일치하지 않거나 출력 예산 또는 정렬 검증을 통과하지 못했을 때
+     */
     public Plan planResolved(SourceEpisode source, TranslationLengthPolicy.Resolution selection, boolean hasGlossary) {
         if (!source.revision().equals(selection.sourceRevision()))
             throw new NovelProblem("SOURCE_REVISION_CHANGED", 409);
@@ -32,6 +40,7 @@ public final class TranslationPlanner {
         if (!source.segmentationVersion().equals(options.segmentationPolicy().version())) {
             throw new NovelProblem("SOURCE_SEGMENTATION_POLICY_MISMATCH", 409);
         }
+        // 분절 정책을 확인한 원문에서 번역 대상으로 쓸 조각만 선택한다. 빈 조각의 위치는 원문이 보유한다.
         List<SourceEpisode.Segment> targets =
                 source.segments()
                         .stream()
@@ -47,6 +56,8 @@ public final class TranslationPlanner {
             if (count < options.requestedChunks())
                 reasons.add("FEWER_TARGET_SEGMENTS");
             groups = partition(targets, count, options.strategy());
+
+            // 요청 청크 수로 먼저 나눈 뒤 출력 예산을 넘는 묶음만 추가로 분리한다.
             List<List<SourceEpisode.Segment>> safe = new ArrayList<>();
             int tokenCap = (int) (options.maxOutputTokens() * .9) - 128;
             for (List<SourceEpisode.Segment> group : groups) {
@@ -73,6 +84,7 @@ public final class TranslationPlanner {
         }
         if (groups.size() > 128)
             throw new NovelProblem("TRANSLATION_CHUNK_LIMIT", 413);
+        // 대상 청크의 경계를 확정한 뒤 참조 문맥과 크기 추정을 붙인다. 문맥은 번역 대상 수에 포함하지 않는다.
         List<Chunk> chunks = new ArrayList<>();
         for (List<SourceEpisode.Segment> group : groups) {
             var selected = options.context() == TranslationOptions.Context.CONTIGUOUS_WIDE_V2
@@ -99,11 +111,13 @@ public final class TranslationPlanner {
                 options.lengthPolicy().name(), selection.policyVersion(), selection.band());
     }
 
+    // 예상 결과 분량을 기준으로 원문을 연속 그룹으로 나눈다. 의미 경계가 설정된 경우 같은 문단이나 인용 내부 절단에 불이익을 둔다.
     private List<List<SourceEpisode.Segment>> partition(
             List<SourceEpisode.Segment> targets, int count, TranslationOptions.Strategy strategy) {
         List<List<SourceEpisode.Segment>> groups = new ArrayList<>();
         if (targets.isEmpty())
             return groups;
+        // 절단 위치를 비교하기 전에 대상 조각별 누적 분량과 인용 깊이를 계산한다.
         long[] prefix = new long[targets.size() + 1];
         int[] dialogueDepth = new int[targets.size() + 1];
         for (int i = 0; i < targets.size(); i++) {
@@ -117,6 +131,8 @@ public final class TranslationPlanner {
             }
             dialogueDepth[i + 1] = depth;
         }
+
+        // 그룹을 앞에서부터 확정한다. 뒤에 남은 그룹에도 최소 한 조각을 줄 수 있는 범위에서 절단점을 고른다.
         int start = 0;
         for (int group = 0; group < count - 1; group++) {
             double ideal = prefix[start] + (prefix[targets.size()] - prefix[start]) / (double) (count - group);
@@ -144,6 +160,7 @@ public final class TranslationPlanner {
         return groups;
     }
 
+    // 대상 청크 바깥의 이웃 원문을 정책에 맞게 골라 참조로 반환한다. 대상의 출력 ID 목록은 그대로 유지한다.
     private List<SourceEpisode.Segment> context(SourceEpisode source, List<SourceEpisode.Segment> group,
             TranslationOptions.Context policy, boolean hasGlossary) {
         int first = group.getFirst().order(), last = group.getLast().order();
@@ -168,6 +185,7 @@ public final class TranslationPlanner {
             }
             return List.copyOf(current);
         }
+        // 기존 문맥 방식에서 빠져나온 경우 정책에 따라 앞뒤 탐색 범위와 전체 문자 상한을 정한다.
         int before = policy == TranslationOptions.Context.SMALL            ? 2
                 : policy == TranslationOptions.Context.WIDE || hasGlossary ? 12
                                                                            : 1;
@@ -205,6 +223,8 @@ public final class TranslationPlanner {
                 chars += count;
             }
         }
+
+        // 거리 우선으로 고른 참조를 전달하기 직전에 원문의 읽기 순서로 되돌린다.
         result.sort(Comparator.comparingInt(SourceEpisode.Segment::order));
         return List.copyOf(result);
     }
@@ -212,6 +232,7 @@ public final class TranslationPlanner {
     private record SelectedContext(List<SourceEpisode.Segment> units, java.util.Map<String, Object> metadata) {}
     private record DirectionWindow(List<SourceEpisode.Segment> units, int codePoints, Integer stoppedAtOrder) {}
 
+    // 청크 직전과 직후의 연속된 문맥을 방향별 한도로 선택하고 어디에서 멈췄는지 함께 반환한다.
     private SelectedContext contiguousContext(SourceEpisode source, List<SourceEpisode.Segment> targets) {
         int first = targets.getFirst().order(), last = targets.getLast().order();
         // 이전/이후 예산을 따로 적용한다. 가까운 단위가 안 들어가면 먼 문장으로 건너뛰지 않는다.
@@ -219,6 +240,8 @@ public final class TranslationPlanner {
         var after = directionWindow(source, last + 1, 1, 1000);
         var units = new ArrayList<>(before.units());
         units.addAll(after.units());
+
+        // 양쪽 원문을 모은 뒤 진단을 구성해 실제로 사용한 범위와 정책을 같은 결과에 기록한다.
         var metadata = new java.util.LinkedHashMap<String, Object>();
         metadata.put("policy", TranslationOptions.Context.CONTIGUOUS_WIDE_V2.name());
         metadata.put("beforeCapCodePoints", 3000);
@@ -231,6 +254,7 @@ public final class TranslationPlanner {
         return new SelectedContext(List.copyOf(units), java.util.Collections.unmodifiableMap(metadata));
     }
 
+    // 지정 방향의 가장 가까운 문장부터 제한 안에서 모은다. 최초로 한도를 넘긴 순번을 결과에 남긴다.
     private DirectionWindow directionWindow(SourceEpisode source, int start, int step, int cap) {
         var units = new ArrayList<SourceEpisode.Segment>();
         int used = 0;
@@ -238,6 +262,7 @@ public final class TranslationPlanner {
         for (int index = start; index >= 0 && index < source.segments().size(); index += step) {
             var candidate = source.segments().get(index);
             int weight = codePoints(candidate);
+            // 현재 남은 예산에 가장 가까운 단위가 들어가지 않으면 그 지점에서 멈춰 불연속 문맥을 만들지 않는다.
             if (weight > cap - used) {
                 stoppedAt = candidate.order();
                 break;
@@ -251,12 +276,15 @@ public final class TranslationPlanner {
         return new DirectionWindow(List.copyOf(units), used, stoppedAt);
     }
 
+    // 한 방향에서 선택한 분량과 첫·마지막 순번, 중단 위치를 진단 맵에 기록한다.
     private void windowMetadata(java.util.Map<String, Object> metadata, String direction, DirectionWindow window) {
         metadata.put(direction + "CodePoints", window.codePoints());
         metadata.put(direction + "Units", window.units().size());
         metadata.put(direction + "FirstOrder", window.units().isEmpty() ? null : window.units().getFirst().order());
         metadata.put(direction + "LastOrder", window.units().isEmpty() ? null : window.units().getLast().order());
         metadata.put(direction + "StoppedAtOrder", window.stoppedAtOrder());
+
+        // 중단 지점이 있으면 예산 제약으로, 없으면 원문 끝에 도달한 것으로 구분한다.
         metadata.put(direction + "StopReason",
                 window.stoppedAtOrder() == null ? "SOURCE_EDGE" : "NEAREST_UNIT_EXCEEDS_REMAINING_BUDGET");
     }

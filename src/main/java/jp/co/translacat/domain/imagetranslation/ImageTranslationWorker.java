@@ -89,12 +89,15 @@ class ImageTranslationWorker {
         }
     }
 
-    // 자산 정리도 웹툰 전용 작업자에서 수행해 공유 스케줄러에서 외부 I/O를 기다리지 않는다.
+    // 정리 작업이 이미 실행 중이거나 빈 슬롯이 없으면 다음 폴링까지 기다린다.
+    // 실제 저장소 I/O는 전용 실행기의 한 슬롯을 사용한다.
     @Scheduled(fixedDelayString = "${translacat.image-translation.cleanup-poll-ms:30000}")
     void dispatchCleanup() {
         if (capacity.availablePermits() == 0 || !cleanupRunning.compareAndSet(false, true)) {
             return;
         }
+
+        // 중복 정리를 막는 표시를 먼저 잡는다. 그사이 슬롯이 소진되면 표시를 풀어 다음 폴링에서 다시 시도한다.
         if (!queue(() -> {
             try {
                 cleanup();
@@ -112,7 +115,7 @@ class ImageTranslationWorker {
         workers.shutdownNow();
     }
 
-    // 예약된 한 작업을 수행하고 예외가 발생해도 다음 작업의 슬롯을 반환한다.
+    // 다른 스케줄을 기다리지 않고 작업 한 개의 슬롯을 예약한다. 예약하지 못하면 false를 반환하고, 실행기 제출 오류는 전파한다.
     private boolean queue(Runnable task) {
         if (!capacity.tryAcquire()) {
             return false;
@@ -185,7 +188,8 @@ class ImageTranslationWorker {
         return null;
     }
 
-    // 아직 유효한 다른 준비 실행권은 유지하고, 무한 재기동은 시도 횟수로 차단한다.
+    // 잠긴 작업의 준비 임대가 비어 있고 시도 여유가 있으면 새 권한을 저장한다.
+    // 이전 임대가 살았거나 준비 시도를 소진했다면 실행할 작업을 넘기지 않는다.
     private Runnable claimPreparation(Job job, long time) {
         if (job.prepareLeaseUntil > time) {
             return null;
@@ -197,6 +201,7 @@ class ImageTranslationWorker {
             touch(job, time);
             return null;
         }
+        // 준비 권한을 획득한 호출만 시도를 늘린다. 토큰을 DB에 반영한 뒤 그 토큰을 사용한 실행 본문을 반환한다.
         job.prepareAttempts++;
         job.prepareLease = UUID.randomUUID();
         job.prepareLeaseUntil = time + LEASE_MS;
@@ -205,7 +210,7 @@ class ImageTranslationWorker {
         return () -> prepare(claim);
     }
 
-    // 해제·PNG 검사·커넥터 호출은 DB 트랜잭션 밖에서 수행한다.
+    // 준비 임대로 받은 작업의 압축·이미지·링크 원본을 DB 잠금 밖에서 확인하고 결과 또는 준비 오류를 완료 단계에 전달한다.
     private void prepare(PrepareClaim claim) {
         Prepared prepared = null;
         Failure failure = null;
@@ -221,18 +226,25 @@ class ImageTranslationWorker {
             failure = new Failure(claim.job().sourceKind == SourceKind.LINK
                     ? "LINK_PREPARATION_INVALID" : "ASSET_STORE_TEMPORARY", Stage.ACQUIRE, true);
         }
+
+        // 저장과 재시도 판단은 현재 임대를 확인하는 완료 트랜잭션에 맡긴다.
         finishPreparation(claim, prepared, failure);
     }
 
-    // 유효한 준비 작업자의 결과만 공개한다. 임대가 끝나거나 취소된 작업은 버린다.
+    // 접수 상태와 임대 토큰·기한을 다시 확인해 아직 권한을 보유한 준비 결과만 반영한다.
+    // 일시 오류에 재시도 여유가 있으면 후보를 공개하기 전에 다음 준비 시각을 기록한다.
     private void finishPreparation(PrepareClaim claim, Prepared prepared, Failure failure) {
         store.transaction(() -> {
             Job job = store.lockWritableJob(claim.job().id);
             long time = now();
-            if (job == null || job.status != JobStatus.PREPARING || job.expiresAt <= time
-                    || !claim.token().equals(job.prepareLease) || job.prepareLeaseUntil <= time) {
+            if (job == null
+                    || job.status != JobStatus.PREPARING
+                    || job.expiresAt <= time
+                    || !claim.token().equals(job.prepareLease)
+                    || job.prepareLeaseUntil <= time) {
                 return null;
             }
+            // 임대와 현재 작업이 일치한 경우에만 기존 임대를 반환한다. 그래야 다른 준비 작업의 소유권을 지우지 않는다.
             job.prepareLease = null;
             job.prepareLeaseUntil = 0;
 
@@ -242,6 +254,8 @@ class ImageTranslationWorker {
                 touch(job, time);
                 return null;
             }
+
+            // 준비 시도를 마친 뒤에만 페이지와 표시 정보를 저장하며, 실패가 확정된 경우 결과 보존 기한도 함께 설정한다.
             if (prepared != null) {
                 job.pages = prepared.pages();
                 job.inputIssues = prepared.issues();
@@ -257,7 +271,8 @@ class ImageTranslationWorker {
         });
     }
 
-    // 링크 원본을 준비한 뒤 OCR·번역을 호출한다. I/O가 끝날 때까지 행 잠금을 보유하지 않는다.
+    // 페이지 임대로 받은 작업에서 원본을 얻고 검증 지문이 일치하는 이미지 한 장을 OCR·번역에 넘긴다.
+    // 지금 단계의 오류를 분류해 현재 임대를 다시 확인하는 완료 처리로 전달한다.
     private void runPage(PageClaim claim) {
         Page page = claim.page();
         EngineResult result = null;
@@ -267,6 +282,8 @@ class ImageTranslationWorker {
             if (page.image == null) {
                 input.acquire(claim.jobId(), page);
             }
+
+            // 링크 원본의 준비가 끝나면 실제 저장본을 다시 읽어 같은 원본인지 확인한 뒤에만 엔진에 전달한다.
             stage = Stage.STORE;
             byte[] bytes = input.imageBytes(claim.jobId(), page.objectId);
             if (!ImageTranslationAssets.hash(bytes).equals(page.sha256)) {
@@ -289,10 +306,13 @@ class ImageTranslationWorker {
             };
             failure = new Failure(code, stage, true);
         }
+
+        // 오류가 있어도 완료 경계로 넘겨 만료된 임대인지, 재시도 또는 최종 결과인지 판단한다.
         finishPage(claim, result, failure);
     }
 
-    // 현재 실행권과 만료 시각을 검증한 뒤 페이지와 회차 집계를 한 트랜잭션에 반영한다.
+    // 현재 작업과 페이지 임대가 모두 유효한 결과만 저장한다.
+    // 원본 픽셀 한도를 확인한 뒤 결과·재시도 여부와 전체 작업 집계를 같은 트랜잭션에서 갱신한다.
     private void finishPage(PageClaim claim, EngineResult result, Failure failure) {
         store.transaction(() -> {
             Job job = store.lockWritableJob(claim.jobId());
@@ -302,7 +322,9 @@ class ImageTranslationWorker {
             }
             Page page = job.pages.stream().filter(candidate -> candidate.id.equals(claim.pageId())).findFirst()
                     .orElse(null);
-            if (page == null || page.state != PageState.RUNNING || !claim.token().equals(page.lease)
+            if (page == null
+                    || page.state != PageState.RUNNING
+                    || !claim.token().equals(page.lease)
                     || page.leaseUntil <= time) {
                 return null;
             }
@@ -335,19 +357,23 @@ class ImageTranslationWorker {
             } else {
                 page.state = PageState.FAILED;
             }
+
+            // 페이지의 다음 상태가 결정된 뒤 전체를 집계해 재시도 예정 페이지를 최종 집계에 넣지 않는다.
             settle(job, time);
             touch(job, time);
             return null;
         });
     }
 
-    // 처리할 페이지가 모두 끝난 뒤 성공·일부 실패·실패와 보존 시각을 확정한다.
+    // 실행 또는 재시도 예정 페이지가 하나라도 있으면 전체 작업을 계속 진행 상태로 둔다.
+    // 모든 페이지가 끝났으면 읽을 수 있는 개수로 최종 상태와 보관 시각을 정한다.
     private static void settle(Job job, long time) {
         if (job.pages.stream().anyMatch(page -> page.state == PageState.PENDING || page.state == PageState.RUNNING)) {
             return;
         }
-        long readable = job.pages.stream().filter(page -> page.state == PageState.READY
-                || page.state == PageState.NO_TEXT).count();
+        long readable = job.pages.stream()
+                .filter(page -> page.state == PageState.READY || page.state == PageState.NO_TEXT)
+                .count();
         if (readable == job.pages.size()) {
             job.status = JobStatus.SUCCEEDED;
         } else {

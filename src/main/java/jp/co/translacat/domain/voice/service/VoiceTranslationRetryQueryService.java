@@ -1,7 +1,9 @@
 package jp.co.translacat.domain.voice.service;
 
 import jp.co.translacat.domain.voice.entity.VoiceSegment;
+import jp.co.translacat.domain.voice.enums.VoiceProcessingMode;
 import jp.co.translacat.domain.voice.enums.VoiceSegmentStatus;
+import jp.co.translacat.domain.voice.enums.VoiceSourceLanguageMode;
 import jp.co.translacat.domain.voice.model.VoiceTranslationRetryContext;
 import jp.co.translacat.domain.voice.repository.VoiceSegmentRepository;
 import jp.co.translacat.domain.voice.support.VoiceErrorCode;
@@ -52,6 +54,14 @@ public class VoiceTranslationRetryQueryService {
                 )
                 .orElseThrow(this::notFound);
 
+        // ローカル処理のセッションからクラウド翻訳の再試行を呼び出さない。
+        var session = segment.getSession();
+        var processingMode = VoiceProcessingMode.fromSnapshot(session.getPolicySnapshot());
+        if (processingMode == VoiceProcessingMode.FREE) {
+            throw new BusinessException("Cloud translation retry is unavailable in free mode.",
+                    VoiceErrorCode.FREE_ACTION_UNAVAILABLE);
+        }
+
         // 언어 필터가 거절한 원문은 텍스트 번역 재시도로 우회하지 않는다.
         if (segment.getStatus() != VoiceSegmentStatus.TRANSLATION_FAILED
                 || (segment.getErrorCode() != null
@@ -67,6 +77,11 @@ public class VoiceTranslationRetryQueryService {
                     "Voice source transcript is unavailable.",
                     VoiceErrorCode.RETRY_SOURCE_UNAVAILABLE
             );
+        }
+
+        // 自動検出で混用された原文は、再翻訳でも単一言語に固定しない。
+        if (processingMode != null && session.getSourceLanguageMode() == VoiceSourceLanguageMode.AUTO) {
+            return new VoiceTranslationRetryContext(segment.getSourceText(), "auto", segment.getTargetLanguage());
         }
 
         // AUTO 전환 초기에는 대표 언어 lock이 과거 발화를 가리킬 수 있다.
@@ -96,6 +111,7 @@ public class VoiceTranslationRetryQueryService {
                         VoiceErrorCode.RETRY_LANGUAGE_UNAVAILABLE
                 );
             }
+
             sourceLanguage = detectedLanguage;
         } else {
             sourceLanguage = lockedLanguage;
@@ -115,11 +131,12 @@ public class VoiceTranslationRetryQueryService {
         );
     }
 
-    // 지원하는 기본 언어 코드만 남기고 비어 있거나 미지원이면 null을 반환한다.
+    // 지역이 붙은 값은 지원 기본 언어로 정규화한다. 누락·공백·지원 집합 밖인 값은 재시도 언어로 사용할 수 없어 null이다.
     private String normalizeLanguage(String language) {
         if (language == null || language.isBlank()) {
             return null;
         }
+
         String normalized = language.trim().toLowerCase(Locale.ROOT).split("-", 2)[0];
         return VoicePolicy.SUPPORTED_LANGUAGES.contains(normalized) ? normalized : null;
     }

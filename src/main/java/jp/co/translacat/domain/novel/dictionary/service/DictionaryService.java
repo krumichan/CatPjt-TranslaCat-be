@@ -24,20 +24,26 @@ public class DictionaryService {
     private final JapaneseDictionaryRepository repository;
     private final FuriganaProcessor processor;
 
+    /**
+     * 서비스 시작 중 DB 사전을 읽어 루비 처리기의 초기 캐시를 채운다.
+     */
     @PostConstruct
     public void init() {
         this.refreshCache();
     }
 
+    /**
+     * 현재 DB 사전의 스냅샷으로 루비 처리기 캐시를 새로 고친다.
+     */
     @Transactional(readOnly = true)
     public void refreshCache() {
         this.processor.syncCachedDict(dictionarySnapshot());
     }
 
+    // 긴 표면형부터 처리하도록 순서를 고정하고, 같은 표면형은 처음 만난 발음을 사용한다.
     private Map<String, String> dictionarySnapshot() {
         return repository.findAll()
                 .stream()
-                // [수정] 문자열 길이가 긴 것부터 정렬 (Descending)
                 .sorted(Comparator.comparingInt((JapaneseDictionary d) -> d.getSurface().length()).reversed())
                 .collect(Collectors.toMap(JapaneseDictionary::getSurface, JapaneseDictionary::getReading,
                         (v1, v2)
@@ -46,8 +52,15 @@ public class DictionaryService {
                         ));
     }
 
+    /**
+     * 공백을 잘라낸 표면형과 발음을 사전에 추가하거나 기존 발음을 갱신한다.
+     * 캐시 교체는 DB 커밋이 성공한 뒤에만 수행한다.
+     * @return 등록 또는 갱신 요청이 처리되면 true
+     * @throws IllegalArgumentException 공백 제거 후 표면형 또는 발음이 비어 있을 때
+     */
     @Transactional
     public Boolean register(DictionaryRegisterDto dictionaryRegisterDto) {
+        // 조회와 저장에 같은 표면형을 사용하도록 공백을 제거하고 입력을 먼저 검사한다.
         String surface = dictionaryRegisterDto.getSurface().strip();
         String reading = dictionaryRegisterDto.getReading().strip();
         if (surface.isEmpty() || reading.isEmpty()) {

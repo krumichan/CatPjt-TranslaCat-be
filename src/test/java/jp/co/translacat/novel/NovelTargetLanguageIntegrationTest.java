@@ -44,6 +44,7 @@ class NovelTargetLanguageIntegrationTest {
     private NovelQueryService query;
     private NovelCommandService commands;
 
+    // 격리 DB에 공통 원문을 저장한 뒤 언어 인자를 기록하는 provider 대역과 작업·조회 서비스를 연결한다.
     @BeforeEach
     void prepare() {
         var dataSource =
@@ -54,6 +55,8 @@ class NovelTargetLanguageIntegrationTest {
         store = new NovelStore(jdbc, manager, new ObjectMapper());
         source = new SentenceSegmenter().segment(key, "題", List.of("猫。犬。鳥。"), null, null);
         store.saveSource(key, source, System.currentTimeMillis());
+
+        // 원문 개정을 DB에 고정한 뒤 작업 실행기를 열어 HTTP 원문 요청 없이 시나리오를 검증한다.
         ai = new TargetAi();
         query = query(store);
         commands = new NovelCommandService(store, query, ai, 5000);
@@ -64,6 +67,7 @@ class NovelTargetLanguageIntegrationTest {
         commands.close();
     }
 
+    // 기존 한국어 캐시 키를 유지하면서 명시 영어는 별도 작업·저장 키를 갖고, 재시작 후 각 언어의 동일 결과를 읽는지 검증한다.
     @Test
     void legacyKoreanAndEnglishHaveIndependentDurableJobsAndSurviveRepositoryRestart() throws Exception {
         // 준비: 한국어 cache identity는 기존 문자열과 동일하고, 영어 빈 조회는 모델을 호출하지 않는다.
@@ -90,6 +94,8 @@ class NovelTargetLanguageIntegrationTest {
         assertThat(store.byId(key, korean.jobId(), ACTOR).cacheKey()).isEqualTo(legacyCache);
         assertThat(store.byId(key, english.jobId(), ACTOR).cacheKey()).isNotEqualTo(legacyCache);
         assertThat(ai.calls).extracting(Call::target).containsExactly("ko", "en");
+
+        // 기존 인스턴스의 키와 호출 횟수를 확인한 다음 같은 DB로 새 저장소를 열어 실제 재조회 계약을 검증한다.
         var restartedStore = new NovelStore(jdbc, manager, new ObjectMapper());
         var restarted = query(restartedStore);
         assertTranslated(restarted.reader(key, ACTOR), "ko", "한국어-");
@@ -98,6 +104,7 @@ class NovelTargetLanguageIntegrationTest {
         assertThatThrownBy(() -> restarted.status(key, ACTOR + 1, english.jobId())).hasMessage("JOB_NOT_FOUND");
     }
 
+    // 이미 한국어에 결합된 멱등 키를 영어로 재요청하면 provider 호출 전에 409로 거절되는지 검증한다.
     @Test
     void oneIdempotencyKeyCannotBeReboundToAnotherTargetLanguage() throws Exception {
         // 준비: 기존 한국어 요청을 완료한다.
@@ -114,6 +121,7 @@ class NovelTargetLanguageIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM novel_translation_job", Integer.class)).isEqualTo(1);
     }
 
+    // 영어 용어집의 개정은 영어 정책만 무효화하고 한국어 용어집·번역과 과거 두 작업의 저장 내용을 보존하는지 검증한다.
     @Test
     void englishGlossaryChangeDoesNotInvalidateKoreanPolicyOrOverwriteItsTerms() throws Exception {
         // 준비: 같은 작품·사용자의 용어집을 언어별로 저장한다.
@@ -147,6 +155,7 @@ class NovelTargetLanguageIntegrationTest {
                 .satisfies(call -> assertThat(call.glossary()).containsExactlyEntriesOf(Map.of("猫", "Cat")));
     }
 
+    // 영어 작업을 취소하면 지연 쓰기를 거절하고 다시 실행할 때 승인된 첫 문장과 별도 한국어 완료본을 건드리지 않는지 검증한다.
     @Test
     void cancellingEnglishFencesLateWritesAndExplicitRetryRetainsItsAcceptedPrefix() throws Exception {
         // 준비: 한국어 완료본과 영어 첫 문장만 저장된 실행을 같은 회차에 둔다.
@@ -176,6 +185,7 @@ class NovelTargetLanguageIntegrationTest {
         assertThat(store.merge(englishOwner, values("English-stale-"), Map.of(), 1, 1)).isFalse();
     }
 
+    // 영어 선택 복구는 누락 문장과 영어 이웃 번역만 전달하고, 재전송과 한국어 키 재결합에서 추가 provider 호출이 없는지 검증한다.
     @Test
     void selectiveEnglishRepairUsesEnglishReferencesAndKeepsKoreanResultUntouched() throws Exception {
         // 준비: 한국어 완료본과 영어 중간 한 문장만 실패한 원본을 저장한다.
@@ -210,6 +220,7 @@ class NovelTargetLanguageIntegrationTest {
         assertThat(ai.calls).hasSize(1);
     }
 
+    // 중단된 영어 스트림에서 저장된 문장을 보존하고 전체 재시도 대신 같은 언어의 누락 문장만 복구하는지 검증한다.
     @Test
     void interruptedEnglishStreamRetainsTargetAndRequiresSelectiveRepairInsteadOfFullRetry() throws Exception {
         // 준비: 영어 스트림의 첫 문장 뒤 최종 응답이 끊기는 합성 provider를 사용한다.
@@ -241,13 +252,17 @@ class NovelTargetLanguageIntegrationTest {
                 repository, ignored -> { throw new AssertionError("No new source fetch"); }, ai, 600);
     }
 
+    // 사용자·목표 언어·용어 버전·실행 정책에서 캐시 키를 계산해 해당 회차 작업을 저장하고 원본 쓰기 lease를 획득한다.
     private NovelRepository.Job owner(String target, String requestKey) {
         String cache = query.cacheKey(
                 key, source, ACTOR, store.glossary(key, ACTOR, target).version(), query.resolve(source), target);
         store.create(key, source, ACTOR, cache, requestKey, target);
+
+        // 목표 언어를 명시해 작업을 만든 뒤에만 선점해야 이후 쓰기가 올바른 작업을 참조한다.
         return store.claim(cache, false, 60_000).orElseThrow();
     }
 
+    // 원문 순서대로 문장 ID에 주어진 번역 접두사와 순번을 연결한다.
     private Map<String, String> values(String prefix) {
         var result = new LinkedHashMap<String, String>();
         source.segments().forEach(segment -> result.put(segment.id(), prefix + segment.order()));
@@ -258,9 +273,12 @@ class NovelTargetLanguageIntegrationTest {
         return source.segments().get(order).id();
     }
 
+    // 완료 스냅샷의 언어·원문·번역을 검사하고, 레거시 ko 필드는 한국어에서만 번역값과 같은지 확인한다.
     private void assertTranslated(ReaderSnapshot snapshot, String target, String prefix) {
         assertThat(snapshot.targetLanguage()).isEqualTo(target);
         assertThat(snapshot.durableComplete()).isTrue();
+
+        // 응답 수준의 언어와 완료를 확인한 뒤 문장 단위 원문 및 이전 필드 호환성을 검사한다.
         assertThat(snapshot.segments()).hasSize(source.segments().size()).allSatisfy(segment -> {
             assertThat(segment.translatedText()).isEqualTo(prefix + segment.order());
             assertThat(segment.rawJa()).isEqualTo(source.segments().get(segment.order()).rawJa());
@@ -271,6 +289,7 @@ class NovelTargetLanguageIntegrationTest {
         });
     }
 
+    // 고정 계정의 작업을 최대 5초 동안 조회하고 요청 조건을 만족한 첫 스냅샷을 반환한다. 시간 초과는 마지막 상태를 포함한다.
     private ReaderSnapshot await(String jobId, Predicate<ReaderSnapshot> completed) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         ReaderSnapshot latest = null;
@@ -322,6 +341,7 @@ class NovelTargetLanguageIntegrationTest {
                     target.equals("en") ? "English-repaired-" : "한국어-복구-");
         }
 
+        /** 호출을 기록하고 첫 영어 문장을 전달한 뒤 최종 스트림 실패를 발생시킨다. */
         public NovelPorts.Translation translateProgressive(String trace, String callId,
                 List<SourceEpisode.Segment> items, List<String> context, Map<String, String> glossary, long left,
                 TranslationOptions.ResponseShape shape, TranslationOptions.ValidationPolicy validation,
@@ -329,14 +349,19 @@ class NovelTargetLanguageIntegrationTest {
                 BiConsumer<SourceEpisode.Segment, String> onFailure, String target) {
             calls.add(new Call("stream", target, items.stream().map(SourceEpisode.Segment::id).toList(),
                     Map.copyOf(glossary), List.of()));
+
+            // 문장 콜백을 먼저 완료해야 저장된 정상 prefix와 종료 오류를 동시에 재현할 수 있다.
             onSentence.accept(items.getFirst(), "English-stream-" + items.getFirst().order());
             throw new NovelProblem("PROGRESSIVE_PROVIDER_INCOMPLETE", 502);
         }
 
+        // 명령의 대상 언어·문장·용어와 참조를 기록하고 ID별 합성 번역을 반환한다.
         private NovelPorts.Translation translated(String kind, String target, List<SourceEpisode.Segment> items,
                 Map<String, String> glossary, List<Map<String, String>> references, String prefix) {
             calls.add(new Call(kind, target, items.stream().map(SourceEpisode.Segment::id).toList(),
                     Map.copyOf(glossary), List.copyOf(references)));
+
+            // 이후에 입력 컬렉션이 바뀌어도 호출 기록이 유지되도록 복사한 뒤 결과를 만든다.
             var translated = new LinkedHashMap<String, String>();
             items.forEach(item -> translated.put(item.id(), prefix + item.order()));
             return new NovelPorts.Translation(Map.copyOf(translated), "synthetic", model(), 1, 1);

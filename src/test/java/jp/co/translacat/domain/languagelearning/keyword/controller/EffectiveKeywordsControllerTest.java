@@ -22,6 +22,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class EffectiveKeywordsControllerTest {
+    // 인증 계정과 다른 쿼리 사용자·날짜를 보내도 인증 계정의 적용 키워드를 조회하는지 확인한다.
     @Test
     void routeUsesAuthenticatedIdentityAndIgnoresSuppliedUserAndDate() throws Exception {
         // 준비: 외부 query 값으로 다른 사용자나 학습일을 지정해도 인증 사용자만 전달한다.
@@ -50,10 +51,12 @@ class EffectiveKeywordsControllerTest {
             verify(facade).getEffectiveKeywords(123L);
             verifyNoMoreInteractions(facade);
         } finally {
+            // 스레드에 남은 인증이 다른 테스트에 영향을 주지 않도록 요청 검증이 끝나면 컨텍스트를 지운다.
             SecurityContextHolder.clearContext();
         }
     }
 
+    // 인증 주체가 없는 경우 컨트롤러 단계에서 거부하며 키워드 조회를 하지 않는지 확인한다.
     @Test
     void missingAuthenticatedPrincipalDoesNotQueryKeywords() {
         // 준비

@@ -21,7 +21,9 @@ import java.time.Instant;
             , @Index(name = "ix_auth_mobile_code_expiry", columnList = "code_expires_at")
         })
 public class MobileAuthRequest {
-    @Id @Column(length = 36, nullable = false, updatable = false) private String id;
+    @Id
+    @Column(length = 36, nullable = false, updatable = false)
+    private String id;
 
     @Column(name = "code_challenge", length = 43, nullable = false, updatable = false) private String codeChallenge;
 
@@ -43,6 +45,16 @@ public class MobileAuthRequest {
 
     @Column(name = "consumed_at") private Instant consumedAt;
 
+    /**
+     * 검증된 콜백과 앱의 PKCE 정보에 연결된 미승인 요청을 만든다.
+     * @param id 요청 ID
+     * @param challenge 앱에 보관한 verifier의 공개 챌린지
+     * @param state 앱이 콜백에서 대조할 상태값
+     * @param redirectUri 검증된 콜백 주소
+     * @param now 요청 생성 시각
+     * @param expiresAt 요청 만료 시각
+     * @return 호출자가 저장할 로그인 요청
+     */
     public static MobileAuthRequest create(
             String id, String challenge, String state, String redirectUri, Instant now, Instant expiresAt) {
         MobileAuthRequest request = new MobileAuthRequest();
@@ -55,6 +67,13 @@ public class MobileAuthRequest {
         return request;
     }
 
+    /**
+     * 호출자가 잠근 요청에 승인 사용자와 교환 코드의 해시·유효 시간을 기록한다.
+     * @param userId 웹 승인에서 인증된 사용자 ID
+     * @param codeHash 교환 코드 원문의 저장용 해시
+     * @param now 승인 시각
+     * @param codeExpiresAt 교환 코드 만료 시각
+     */
     public void approve(Long userId, String codeHash, Instant now, Instant codeExpiresAt) {
         this.approvedUserId = userId;
         this.codeHash = codeHash;

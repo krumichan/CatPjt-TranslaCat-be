@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ListeningOwnershipBoundaryTest {
+    // 듣기 파사드가 LL 게이트웨이를 사용하고 제거한 저장·작업·AI 구현을 제품 Java가 참조하지 않는지 검사한다.
     @Test
     void externalFacadesDelegateToLlAndRetiredBusinessOwnersAreAbsent() throws Exception {
         // 준비: 외부 Controller와 DTO는 유지하고 업무 소유자만 LL로 이행한다.
@@ -29,6 +30,8 @@ class ListeningOwnershipBoundaryTest {
                 assertFalse(references.matcher(Files.readString(path)).find(), path.toString());
             }
         }
+
+        // 제거된 참조가 없는지 확인한 뒤 외부 진입점과 LL 위임 경로의 존재도 점검한다.
         for (String facade : List.of("daily/facade/ListeningDailySetFacade.java",
                      "session/facade/ListeningSessionFacade.java", "dashboard/facade/ListeningDashboardFacade.java")) {
             assertTrue(Files.readString(feature.resolve(facade)).contains("ListeningGateway"), facade);

@@ -19,14 +19,19 @@ import static jp.co.translacat.domain.accountbook.transaction.entity.QAccountBoo
 public class AccountBookMonthlyGoalRepositoryImpl implements AccountBookMonthlyGoalRepositoryCustom {
     private final JPAQueryFactory queryFactory;
 
+    /**
+     * 가계부별 월 목표를 최신 월부터 반환하고 해당 월의 지출 거래만 합산한다.
+     * 거래가 없는 목표도 포함한다. 가계부 접근 권한은 호출자가 확인한다.
+     */
     @Override
     public List<AccountBookMonthlyGoalListItemResponseDto> findAllMonthlyGoalsWithExpenseAmount(Long accountBookId) {
+        // 목표 연·월과 비교할 거래 날짜 표현을 먼저 구성한다.
         NumberExpression<Integer> transactionYear =
                 Expressions.numberTemplate(Integer.class, "year({0})", accountBookTransaction.transactionDate);
-
         NumberExpression<Integer> transactionMonth =
                 Expressions.numberTemplate(Integer.class, "month({0})", accountBookTransaction.transactionDate);
 
+        // 지출·월 일치 조건을 LEFT JOIN에 두어 거래가 하나도 없는 목표가 검색에서 사라지지 않게 한다.
         return queryFactory
                 .select(Projections.constructor(AccountBookMonthlyGoalListItemResponseDto.class,
                         accountBookMonthlyGoal.id, accountBookMonthlyGoal.accountBook.id,

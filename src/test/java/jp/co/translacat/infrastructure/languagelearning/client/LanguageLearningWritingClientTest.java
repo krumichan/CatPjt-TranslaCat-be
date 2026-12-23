@@ -26,14 +26,18 @@ class LanguageLearningWritingClientTest {
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     private final LanguageLearningWritingClient client = client();
 
+    // 일일 작문 테스트에 사용할 HTTP 대역과 합성 서명 키를 조합한 클라이언트를 반환한다.
     private LanguageLearningWritingClient client() {
         var properties = new LanguageLearningClientProperties();
         properties.getInternalJwt().setSecretBase64(Base64.getEncoder().encodeToString(new byte[32]));
+
+        // 합성 인증 설정을 만든 뒤 모의 교환이 연결된 빌더로 전송과 DTO 변환을 실행한다.
         return new LanguageLearningWritingClient(builder.build(),
                 new LanguageLearningInternalJwtProvider(properties, Clock.systemUTC()),
                 new ObjectMapper().findAndRegisterModules());
     }
 
+    // 오늘 작문 생성에 유형만 전송하고 LL이 결정한 대기 상태와 세트 ID를 그대로 읽는지 확인한다.
     @Test
     void createSendsOnlyModeToKtor() {
         // 준비: 날짜와 생성 snapshot은 LL에서만 준비한다.
@@ -54,6 +58,7 @@ class LanguageLearningWritingClientTest {
         server.verify();
     }
 
+    // 세트 이력을 기존 외부 DTO로 읽을 때 LL 세트·문항 ID와 수정 보호용 revision이 보존되는지 확인한다.
     @Test
     void readConvertsLlResponseToExistingBeDto() {
         // 준비: 실제 LL 응답의 세트·문항·답변 필드를 포함한다.
@@ -81,6 +86,7 @@ class LanguageLearningWritingClientTest {
         server.verify();
     }
 
+    // 답안과 revision을 한 번 전달하고 LL이 거부하면 같은 코드·상태를 반환하는지 확인한다.
     @Test
     void submitForwardsRevisionAndDoesNotRetryConflict() {
         // 준비: LL이 답변 중복을 거부한다.
@@ -100,6 +106,7 @@ class LanguageLearningWritingClientTest {
         server.verify();
     }
 
+    // 세트 ID만 있는 HTTP 성공 응답이 외부의 성공 DTO로 변환되지 않는지 확인한다.
     @Test
     void malformedSuccessIsProtocolFailure() {
         // 준비: LL 성공 응답의 필수 필드가 빠진다.

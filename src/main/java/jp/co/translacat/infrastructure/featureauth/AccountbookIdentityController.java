@@ -1,7 +1,7 @@
 package jp.co.translacat.infrastructure.featureauth;
 
-import jp.co.translacat.domain.user.entity.User;
-import jp.co.translacat.domain.user.repository.UserRepository;
+import jp.co.translacat.infrastructure.featureauth.AccountbookIdentityDirectory.AccountIdentity;
+import jp.co.translacat.infrastructure.featureauth.AccountbookIdentityDirectory.AccountStatus;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -20,11 +20,11 @@ import java.util.Optional;
 @ConditionalOnProperty(prefix = "translacat.feature-auth", name = "accountbook-enabled", havingValue = "true")
 public class AccountbookIdentityController {
     private final FeatureServiceKeys keys;
-    private final UserRepository users;
+    private final AccountbookIdentityDirectory directory;
 
-    AccountbookIdentityController(FeatureServiceKeys keys, UserRepository users) {
+    AccountbookIdentityController(FeatureServiceKeys keys, AccountbookIdentityDirectory directory) {
         this.keys = keys;
-        this.users = users;
+        this.directory = directory;
     }
 
     /**
@@ -40,7 +40,7 @@ public class AccountbookIdentityController {
         if (!keys.isAccountbook(key)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
         }
-        return identity(id > 0 ? users.findById(id) : Optional.empty());
+        return lookup(directory.activeById(id));
     }
 
     /**
@@ -56,7 +56,7 @@ public class AccountbookIdentityController {
         if (!keys.isAccountbook(key)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
         }
-        return identity(publicId.length() <= 20 ? users.findByPublicId(publicId) : Optional.empty());
+        return lookup(directory.activeByPublicId(publicId));
     }
 
     /**
@@ -72,23 +72,12 @@ public class AccountbookIdentityController {
         if (!keys.isAccountbook(key)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
         }
-        Optional<User> user = id > 0 ? users.findById(id) : Optional.empty();
-        return user.map(value -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                        .body(new AccountStatus(value.getId(), value.isActiveAccount())))
-                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore()).build());
+        return lookup(directory.status(id));
     }
 
-    // 삭제 중이거나 삭제된 사용자는 초대·활성 조회 대상으로 되살리지 않는다.
-    private ResponseEntity<AccountIdentity> identity(Optional<User> user) {
-        return user.filter(User::isActiveAccount)
-                .map(value -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                        .body(new AccountIdentity(value.getId(), value.getPublicId(), value.getUsername())))
+    /** 계정 조회 결과를 캐시 금지 헤더와 함께 기존 성공 또는 404 응답으로 변환한다. */
+    private <T> ResponseEntity<T> lookup(Optional<T> result) {
+        return result.map(value -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(value))
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore()).build());
     }
-
-    /** 가계부 UI가 사용 중인 표시 필드만 반환한다. */
-    public record AccountIdentity(long id, String publicId, String username) {}
-
-    /** 승계 정책에 필요한 계정 ID와 ACTIVE 여부만 포함하는 내부 응답이다. */
-    public record AccountStatus(long userId, boolean active) {}
 }

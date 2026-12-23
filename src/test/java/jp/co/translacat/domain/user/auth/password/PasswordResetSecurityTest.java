@@ -42,6 +42,7 @@ class PasswordResetSecurityTest {
     @MockitoBean EmailVerificationService verification;
     @MockitoBean PasswordResetService reset;
 
+    // 허용된 복구 POST의 경로 이름을 공유해도 GET과 등록되지 않은 POST는 인증 전에 닫혀 있는지 검증한다.
     @Test
     void onlyExactPostEndpointsAreAnonymous() throws Exception {
         // 실행 및 검증: GET이나 임의 하위 경로는 익명 허용에 포함하지 않는다.
@@ -53,6 +54,7 @@ class PasswordResetSecurityTest {
         verifyNoInteractions(verification, reset);
     }
 
+    // 복구 요청·코드 확인·비밀번호 변경의 공개 응답을 연속으로 확인하고 로그에 시험 인증 값이 남지 않는지 검증한다.
     @Test
     void anonymousRecoveryKeepsEnvelopeAndNeverLogsEmailCodeProofOrPassword() throws Exception {
         // 준비: HTTP 경계의 실제 로깅 필터를 관찰하며 외부 발송은 대역으로 둔다.
@@ -75,6 +77,8 @@ class PasswordResetSecurityTest {
                     .andExpect(status().isOk())
                     .andExpect(header().string("Cache-Control", containsString("no-store")))
                     .andExpect(jsonPath("$.body.challengeId").value(id));
+
+            // 최초 응답에서 돌려받는 ID와 확인 응답에 들어가는 증명을 복구 요청 순서대로 검사한다.
             mvc.perform(post("/api/v1/auth/password-reset/verify")
                                 .contentType("application/json")
                                 .content("{\"challengeId\":\"" + id + "\",\"code\":\"" + code + "\"}"))
@@ -87,7 +91,7 @@ class PasswordResetSecurityTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.body.success").value(true));
 
-            // 검증
+            // 서비스 인수까지 확인한 뒤 세 요청 전체 로그에 민감값이 나타나지 않았는지 검사한다.
             verify(reset).complete(email, proof, password);
             assertThat(captured.list).isNotEmpty();
             String logs = captured.list.stream().map(ILoggingEvent::getFormattedMessage).reduce("", String::concat);

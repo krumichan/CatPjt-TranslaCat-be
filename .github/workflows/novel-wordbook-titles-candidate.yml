@@ -1,0 +1,45 @@
+name: Verify novel expression and wordbook origins
+on:
+  push:
+    branches: [ci/novel-wordbook-titles-20261223]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+          lfs: true
+      - name: Verify the exact candidate and base
+        run: |
+          git merge-base --is-ancestor 25a8b7d9f7001d43f983403ca6c9714fc98cb2c7 HEAD
+          test "$(git diff --name-only 25a8b7d9f7001d43f983403ca6c9714fc98cb2c7 HEAD)" = ".github/workflows/novel-wordbook-titles-candidate.yml"
+          git checkout --detach 25a8b7d9f7001d43f983403ca6c9714fc98cb2c7
+          test "$(git rev-parse HEAD^{tree})" = "2fdf478e6b6c5c61b04715d7bb865422da96de89"
+          git merge-base --is-ancestor 3689ae1353195b75443c665c2e66c3781e096f31 HEAD
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Check actual Sudachi dictionary and focused Core tests
+        run: |
+          test "$(stat -c %s src/main/resources/system_full.dic)" -gt 1000000
+          bash ./gradlew --no-daemon --console=plain --max-workers=2 test \
+            --tests '*NovelExpressionServiceTest' --tests '*WordbookFlowTest' \
+            --tests '*ListeningClientTest' --tests '*ListeningLifecycleTest' bootJar
+      - name: Record the executed suites and JAR fingerprint
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in Path("build/test-results/test").glob("TEST-*.xml")]
+          executed = {s.get("name").rsplit(".", 1)[-1] for s in suites if int(s.get("tests", 0)) > int(s.get("skipped", 0))}
+          assert {"NovelExpressionServiceTest", "WordbookFlowTest", "ListeningClientTest", "ListeningLifecycleTest"} <= executed, executed
+          print("Executed:", sum(int(s.get("tests", 0)) - int(s.get("skipped", 0)) for s in suites))
+          PY
+          sha256sum build/libs/*.jar

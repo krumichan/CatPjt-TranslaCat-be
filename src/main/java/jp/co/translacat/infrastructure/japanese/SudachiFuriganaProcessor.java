@@ -122,6 +122,21 @@ public class SudachiFuriganaProcessor extends AbstractFuriganaProcessor {
 
     public record ReadingToken(String surface, String reading) {}
 
+    /** 원문 UTF-16 범위와 기본형을 유지하는 소설 조회용 형태소. */
+    public record Lexeme(int start, int end, String lemma, String reading, String pos) {}
+
+    /** 복합어를 보존한 분석 결과만 복사해 반환하고 공유 분석기 잠금 안에서는 외부 호출을 하지 않는다. */
+    public synchronized List<Lexeme> novelWords(String sentence) {
+        List<Lexeme> words = new ArrayList<>();
+        for (Morpheme token : tokenizer.tokenize(Tokenizer.SplitMode.C, sentence)) {
+            String kana = token.readingForm();
+            words.add(new Lexeme(token.begin(), token.end(), token.dictionaryForm(),
+                    kana == null || "*".equals(kana) ? "" : convertKatakanaToHiragana(kana),
+                    token.partOfSpeech().get(0)));
+        }
+        return words;
+    }
+
     public synchronized List<ReadingToken> tokenizeWithReadings(String sourceText) {
         if (sourceText == null || sourceText.isEmpty()) {
             return List.of();

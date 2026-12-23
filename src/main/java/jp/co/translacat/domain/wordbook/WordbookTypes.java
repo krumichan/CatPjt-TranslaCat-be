@@ -15,7 +15,8 @@ final class WordbookTypes {
     enum SourceKind {
         CAMERA_CAPTURE,
         SCREENSHOT_PICKER,
-        SCREENSHOT_SHARE
+        SCREENSHOT_SHARE,
+        NOVEL
     }
 
     record LanguagePair(String sourceLanguage, String targetLanguage) {

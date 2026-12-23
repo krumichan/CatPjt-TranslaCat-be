@@ -13,6 +13,7 @@ import java.util.Map;
 
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(assignableTypes = {NovelReaderController.class, NovelCatalogController.class,
+                              NovelExpressionController.class, NovelWordbookOrigins.class,
                               jp.co.translacat.domain.novel.novel.controller.NovelController.class})
 public class NovelReaderExceptionAdvice {
     @ExceptionHandler(jp.co.translacat.novel.domain.NovelProblem.class)

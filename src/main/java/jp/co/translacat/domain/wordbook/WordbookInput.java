@@ -18,7 +18,8 @@ import java.util.regex.Pattern;
 /** 단어장 입력의 유니코드 범위와 재전송·표현 비교 기준을 계산한다. */
 final class WordbookInput {
     private static final Set<LanguagePair> LANGUAGE_PAIRS = Set.of(
-            new LanguagePair("ja", "ko"), new LanguagePair("ko", "ja"), new LanguagePair("en", "ko"));
+            new LanguagePair("ja", "ko"), new LanguagePair("ja", "en"),
+            new LanguagePair("ko", "ja"), new LanguagePair("en", "ko"));
     private static final Pattern EDGE_WHITESPACE = Pattern.compile("^\\s+|\\s+$", Pattern.UNICODE_CHARACTER_CLASS);
     private static final Pattern WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
     private static final Pattern STRONG_VERSION = Pattern.compile("\"[1-9][0-9]{0,18}\"");

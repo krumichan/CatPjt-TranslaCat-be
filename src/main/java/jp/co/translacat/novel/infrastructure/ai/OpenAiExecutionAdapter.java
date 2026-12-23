@@ -72,6 +72,37 @@ public class OpenAiExecutionAdapter implements NovelPorts.Ai {
     }
 
     @Override public String model() { return model; }
+
+    /** 소설에 설정된 실행 프로필로 선택한 한 표현만 설명한다. 제공자 호출은 한 번으로 제한한다. */
+    public JsonNode explainExpression(String instructions, Map<String, Object> data, Map<String, Object> schema) {
+        String id = java.util.UUID.randomUUID().toString();
+        var messages = List.of(new AiExecutionDtos.Message("user", encode(data)));
+        int budget = Math.min(1024, maxOutputTokens());
+        long timeout = 15_000;
+
+        // 기존 번역과 동일한 내부 인증·응답 크기·전송 기한 경계를 사용한다.
+        if (profile.id().isBlank()) {
+            var command = new AiExecutionDtos.ModelCommand(id, instructions, messages, tier, effort(), "low",
+                    budget, timeout, 1, schema, "novel_expression", true, "NOVEL_EXPRESSION");
+            var result = post("/internal/v1/model/execute", command, AiExecutionDtos.ModelResult.class,
+                    timeout, 64_000, id).result();
+            verifyProvider(result.provider(), result.model(), model, result.providerCalls());
+            return result.output();
+        }
+
+        // 별도 프로필이 지정된 환경에서는 서버가 실제 사용한 프로필도 확인한다.
+        var command = new AiExecutionDtos.ProfileCommand(id, instructions, messages, profile.id(),
+                budget, timeout, 1, schema, "novel_expression", true, "NOVEL_EXPRESSION");
+        var result = post("/internal/v1/model/execute-profile", command, AiExecutionDtos.ProfileResult.class,
+                timeout, 64_000, id).result();
+        verifyProvider(result.provider(), result.model(), model, result.providerCalls());
+        if (!profile.id().equals(result.profileId())
+                || !profile.version().equals(result.profileVersion())
+                || !profile.reasoningEffort().equals(result.reasoningEffort())
+                || !profile.serviceTier().equals(result.serviceTier()))
+            throw new NovelProblem("AI_PROFILE_IDENTITY_MISMATCH", 502);
+        return result.output();
+    }
     @Override public String speechModel() { return speechModel; }
     @org.springframework.beans.factory.annotation.Autowired
     public void configureProfile(NovelAiProfile profile) { this.profile = profile; }

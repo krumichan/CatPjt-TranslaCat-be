@@ -7,8 +7,8 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class NovelCatalogQueryService {
-    private final NovelEmbeddedService embedded;
+    private final NovelGateway gateway;
     public JsonNode snapshot(long actor, String platform, String id) {
-        return embedded.catalogStatus(actor, platform, id);
+        return gateway.catalogStatus(actor, platform, id);
     }
 }

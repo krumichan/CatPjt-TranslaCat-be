@@ -2,7 +2,7 @@ package jp.co.translacat.infrastructure.novel.client;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
-import jp.co.translacat.domain.novelgateway.NovelEmbeddedService;
+import jp.co.translacat.domain.novelgateway.NovelRemoteService;
 import jp.co.translacat.domain.novelgateway.NovelReaderAddress;
 import jp.co.translacat.domain.novelgateway.NovelReaderCommandService;
 import io.jsonwebtoken.Jwts;
@@ -37,7 +37,7 @@ class NovelServiceClientTest {
         // 준비: 기존 DTO를 거쳐 원격 분기를 사용하고 HTTP 수신 본문은 루프백에만 남긴다.
         var json = new ObjectMapper();
         var remote = client(200, "{}");
-        var service = new NovelEmbeddedService(null, null, json, java.util.Optional.of(remote));
+        var service = new NovelRemoteService(remote);
         var address = new NovelReaderAddress("syosetu", "n123aa", "1");
         String input = """
                 {"revision":"r1","segmentId":"s2","language":"ja","partIndex":0,"targetLanguage":"ko",

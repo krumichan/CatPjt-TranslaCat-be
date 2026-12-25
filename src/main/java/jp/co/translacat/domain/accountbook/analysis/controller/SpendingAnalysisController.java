@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.accountbook.analysis.controller;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import jakarta.validation.Valid;
 import jp.co.translacat.domain.accountbook.analysis.dto.SpendingAnalysisDtos.*;
 import jp.co.translacat.domain.accountbook.analysis.service.SpendingAnalysisJobService;
@@ -20,6 +21,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDateTime;
 
 @RestController
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "accountbook-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/account-books/{accountBookId}/spending-analysis")
 public class SpendingAnalysisController {

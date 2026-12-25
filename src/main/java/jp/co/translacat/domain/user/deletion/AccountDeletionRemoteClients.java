@@ -6,9 +6,13 @@ import com.fasterxml.jackson.core.JsonParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import jp.co.translacat.domain.user.auth.AuthException;
+import jp.co.translacat.global.config.CoreServiceModes;
 import jp.co.translacat.infrastructure.chat.gateway.ChatGatewayProperties;
 import jp.co.translacat.infrastructure.languagelearning.client.config.LanguageLearningClientProperties;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.EnvironmentAware;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -30,7 +34,9 @@ import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 
 @Component
-public class AccountDeletionRemoteClients {
+@EnableConfigurationProperties({ChatGatewayProperties.class, LanguageLearningClientProperties.class})
+public class AccountDeletionRemoteClients implements EnvironmentAware {
+    private CoreServiceModes modes = new CoreServiceModes(CoreServiceModes.Mode.ACTIVE, CoreServiceModes.Mode.ACTIVE);
     private final ChatGatewayProperties chat;
     private final LanguageLearningClientProperties ll;
     private final FeatureAccountDeletion features;
@@ -54,8 +60,21 @@ public class AccountDeletionRemoteClients {
         this.features = features;
     }
 
+    @Override
+    public void setEnvironment(Environment environment) {
+        modes = CoreServiceModes.from(environment);
+    }
+
+    // 신규 접수만 대상으로 한다. 이미 접수된 단계는 저장소에서 제거하지 않는다.
+    List<String> absentServices() {
+        return List.of("CHAT", "LL").stream().filter(modes::absent).toList();
+    }
+
     public void requireReady(long userId) {
         for (String service : List.of("CHAT", "LL")) {
+            if (modes.absent(service)) {
+                continue;
+            }
             JsonNode result = request(service, userId, "/capabilities", null);
             if (result.size() != 2 || !result.path("ready").isBoolean() || !result.path("ready").booleanValue()
                     || !(service.equals("CHAT") ? "chat-account-deletion-v1" : "ll-account-deletion-v1")
@@ -65,7 +84,16 @@ public class AccountDeletionRemoteClients {
         features.requireReady();
     }
 
+    /**
+     * 지정된 데이터 소유 서비스에 삭제 작업을 요청하고 응답이 같은 작업과 소유자에 해당하는지 확인한다.
+     * @param service 접수 기록에 포함된 후속 단계 이름
+     * @param operation 삭제 작업의 식별자, 소유자와 접수 시각
+     * @return 원격 서비스가 완료를 확인한 경우 true, 진행 중이면 false
+     */
     public boolean delete(String service, AccountDeletionStore.Operation operation) {
+        if (modes.absent(service)) {
+            return false;
+        }
         if (!service.equals("CHAT") && !service.equals("LL")) {
             return features.complete(service, operation);
         }

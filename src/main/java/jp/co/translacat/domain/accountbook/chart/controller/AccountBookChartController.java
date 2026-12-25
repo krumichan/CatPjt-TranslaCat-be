@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.accountbook.chart.controller;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import jp.co.translacat.domain.accountbook.chart.dto.AccountBookMonthlyChartResponseDto;
 import jp.co.translacat.domain.accountbook.chart.dto.AccountBookRankingChartResponseDto;
 import jp.co.translacat.domain.accountbook.chart.service.AccountBookChartService;
@@ -13,6 +14,8 @@ import org.springframework.web.bind.annotation.*;
 import java.time.Year;
 
 @RestController
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "accountbook-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/account-books/{accountBookId}/charts")
 public class AccountBookChartController {

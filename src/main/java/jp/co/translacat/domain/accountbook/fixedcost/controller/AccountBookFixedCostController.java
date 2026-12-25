@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.accountbook.fixedcost.controller;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import jakarta.validation.Valid;
 import jp.co.translacat.domain.accountbook.fixedcost.dto.*;
 import jp.co.translacat.domain.accountbook.fixedcost.service.AccountBookFixedCostService;
@@ -13,6 +14,8 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "accountbook-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequestMapping("/api/v1/account-books/{accountBookId}/fixed-costs")
 @RequiredArgsConstructor
 public class AccountBookFixedCostController {

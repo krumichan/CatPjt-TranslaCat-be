@@ -47,10 +47,19 @@ public class AccountDeletionWorker {
      * @param id 접수할 때 만든 영속 작업 ID
      */
     public void process(String id) {
-        var operation = store.operation(id, false).orElse(null);
+        // 없는 작업과 이미 종료된 작업은 원격 서비스에 재전송하지 않는다.
+        var operation = tx.execute(status -> {
+            var current = store.operation(id, true).orElse(null);
+            if (current != null && "PENDING".equals(current.status())) {
+                store.pinLegacyOwners(id, personal.ownerSteps(), Instant.now());
+            }
+            return current;
+        });
         if (operation == null || !"PENDING".equals(operation.status()))
             return;
+
         for (String step : store.remaining(id)) {
+            // 단계별 임대를 먼저 커밋하여 다른 워커가 처리하는 단계를 건너뛴다.
             String lease = UUID.randomUUID().toString();
             if (!Boolean.TRUE.equals(tx.execute(status -> store.claim(id, step, lease, Instant.now()))))
                 continue;
@@ -62,7 +71,7 @@ public class AccountDeletionWorker {
                             remote.delete(step, operation);
                     case "BE_DATA" -> personal.clean(operation);
                     case "BE_OBJECTS" -> personal.cleanObjects(operation.operationId());
-                    default -> false;
+                    default -> step.startsWith("SRC:") && personal.cleanOwner(step, operation);
                 };
             } catch (RuntimeException ignored) {
                 // 비밀이나 본문을 포함할 수 있는 예외를 작업 테이블/로그에 저장하지 않는다.

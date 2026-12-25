@@ -3,7 +3,6 @@ package jp.co.translacat.domain.wordbook;
 import jp.co.translacat.domain.user.deletion.AccountDataLifecycleAccess;
 import jp.co.translacat.domain.user.deletion.AccountDeletionDomainCleanup;
 import jp.co.translacat.domain.user.deletion.AccountDeletionStore;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -53,7 +52,6 @@ class WordbookCleanup implements AccountDeletionDomainCleanup {
     }
 
     /** 논리 만료는 조회 즉시 적용하며 저장된 요청 기록은 정기적으로 지운다. */
-    @Scheduled(initialDelay = 60_000, fixedDelay = 60_000)
     void purgeExpiredReplays() {
         if (store.hasCleanupSchema()) {
             store.deleteExpiredReplays(Instant.now());

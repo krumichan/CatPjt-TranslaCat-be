@@ -2,6 +2,7 @@ package jp.co.translacat.domain.user.deletion;
 
 import jp.co.translacat.novel.application.NovelAudioObjectStore;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -15,6 +16,7 @@ import java.util.List;
 
 /** 개인 작업·용어집과 음성을 삭제하고 타인의 공유 번역 사본은 보존한다. */
 @Component
+@ConditionalOnExpression("!${novel.gateway.native-enabled:false} or ${novel.gateway.legacy-cleanup-enabled:true}")
 public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;

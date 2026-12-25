@@ -65,10 +65,20 @@ public class AccountDeletionStore {
     }
 
     public void create(String id, long userId, String receiptSecret, String auditIdentity, Instant now) {
+        create(id, userId, receiptSecret, auditIdentity, now, List.of());
+    }
+
+    // 사용한 적 없는 외부 서비스만 새 요청에서 제외한다. Core의 두 단계는 항상 등록한다.
+    void create(String id, long userId, String receiptSecret, String auditIdentity, Instant now,
+            List<String> absentServices) {
         jdbc.update(
                 "insert into account_deletion_operation (operation_id,user_id,receipt_hash,status,requested_at,audit_identity) values (?,?,?,'PENDING',?,?)",
                 id, userId, DeletionTokens.hash(receiptSecret), ts(now), auditIdentity);
-        addRequiredSteps(id, List.of("CHAT", "LL", "BE_DATA", "BE_OBJECTS"), now);
+        List<String> remote = List.of("CHAT", "LL").stream()
+                .filter(service -> !absentServices.contains(service))
+                .toList();
+        addRequiredSteps(id, remote, now);
+        addRequiredSteps(id, List.of("BE_DATA", "BE_OBJECTS"), now);
     }
 
     /** 같은 접수 트랜잭션에 이후 완료를 확인할 단계를 저장한다. */
@@ -86,9 +96,28 @@ public class AccountDeletionStore {
                 String.class, ts(now));
     }
 
+    // 호출자가 작업 행을 잠근 상태에서 구버전 미완료 작업의 소유자만 한 번 고정한다.
+    void pinLegacyOwners(String id, List<String> owners, Instant now) {
+        if (owners.isEmpty()) {
+            return;
+        }
+
+        // 이미 처리한 BE_DATA 또는 이미 고정된 작업에 새로 활성화된 모듈을 소급 추가하지 않는다.
+        List<String> steps = jdbc.queryForList("""
+                select step from account_deletion_step where operation_id=?
+                and ((step='BE_DATA' and status<>'COMPLETED') or step like 'SRC:%') for update
+                """, String.class, id);
+        if (steps.equals(List.of("BE_DATA"))) {
+            addRequiredSteps(id, owners, now);
+        }
+    }
+
     public List<String> remaining(String id) {
         return jdbc.queryForList(
-                "select step from account_deletion_step where operation_id=? and status<>'COMPLETED' order by step",
+                """
+                select step from account_deletion_step where operation_id=? and status<>'COMPLETED'
+                order by case when step like 'SRC:%' then 0 else 1 end, step
+                """,
                 String.class, id);
     }
 

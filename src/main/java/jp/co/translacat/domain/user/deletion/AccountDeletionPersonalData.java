@@ -2,6 +2,7 @@ package jp.co.translacat.domain.user.deletion;
 
 import jp.co.translacat.domain.user.profile.storage.port.ImageStoragePort;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -12,6 +13,8 @@ import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.Set;
 
 @Component
@@ -21,6 +24,10 @@ public class AccountDeletionPersonalData {
     private final List<AccountDeletionDomainCleanup> domains;
     private final TransactionTemplate tx;
 
+    // 원격 탈퇴 계약이 필수인 원격 전용 모드에서만 기존 스키마를 명시적으로 퇴역시킬 수 있다.
+    @Value("#{ ${novel.gateway.native-enabled:false} and !${novel.gateway.legacy-cleanup-enabled:true} }")
+    private boolean legacyNovelRetired;
+
     public AccountDeletionPersonalData(JdbcTemplate jdbc, ObjectProvider<ImageStoragePort> storage,
             List<AccountDeletionDomainCleanup> domains, PlatformTransactionManager manager) {
         this.jdbc = jdbc;
@@ -29,14 +36,40 @@ public class AccountDeletionPersonalData {
         this.tx = new TransactionTemplate(manager);
     }
 
+    // 원격 단계와 같은 도메인 이름도 기존 24자 열 안에서 별도 소유자로 기록한다.
+    List<String> ownerSteps() {
+        return domains.stream().map(domain -> {
+            String name = domain.domain();
+            if (!name.matches("[A-Z][A-Z0-9_]{0,19}")) {
+                throw new IllegalStateException("Invalid account cleanup owner");
+            }
+            return "SRC:" + name;
+        }).sorted().toList();
+    }
+
+    // 접수 후 처리기가 사라지면 미완료를 유지한다. 모르는 단계를 다른 서비스에 전달하지 않는다.
+    boolean cleanOwner(String step, AccountDeletionStore.Operation operation) {
+        return domains.stream()
+                .filter(domain -> step.equals("SRC:" + domain.domain()))
+                .findFirst()
+                .map(domain -> domain.clean(operation))
+                .orElse(false);
+    }
+
+    /**
+     * 계정 삭제 접수 전에 필수 정리 모듈과 객체 저장소 및 큐 테이블을 검사한다.
+     * @throws RuntimeException 필수 모듈 또는 저장소 상태를 확인하지 못한 경우
+     */
     public void requireReady() {
         // 필수 데이터 소유 모듈을 빼먹고 완료할 수 없도록 이름과 실제 준비 상태를 함께 검사한다.
-        if (!domains.stream()
-                        .map(AccountDeletionDomainCleanup::domain)
-                        .collect(java.util.stream.Collectors.toSet())
-                        .containsAll(Set.of("NOVEL", "VOICE"))
-                || storage.getIfAvailable() == null || !storage.getIfAvailable().supportsAccountDeletion())
+        Set<String> owners = new HashSet<>(ownerSteps());
+        if (owners.size() != domains.size() || !owners.contains("SRC:VOICE")
+                || (!legacyNovelRetired && !owners.contains("SRC:NOVEL"))
+                || storage.getIfAvailable() == null
+                || !storage.getIfAvailable().supportsAccountDeletion())
             throw new IllegalStateException("Account deletion cleanup modules are not ready");
+
+        // 필수 모듈과 저장 기능을 확인한 뒤 실제 큐 테이블과 각 도메인별 스키마가 존재하는지 검사한다.
         jdbc.queryForObject("select count(*) from account_deletion_object", Long.class);
         jdbc.queryForObject("select count(*) from profile_object_write", Long.class);
         domains.forEach(AccountDeletionDomainCleanup::requireReady);
@@ -87,7 +120,11 @@ public class AccountDeletionPersonalData {
         // 한 도메인의 미확정 파일 때문에 나머지 도메인과 일반 개인정보 삭제를 계속 보류하지 않는다.
         boolean complete = true;
         RuntimeException firstFailure = null;
-        for (AccountDeletionDomainCleanup domain : domains) {
+        // 구버전 작업만 기존 일괄 처리를 사용한다. 신규 작업의 각 소유자는 자체 임대와 완료 기록을 가진다.
+        boolean legacy = jdbc.queryForObject(
+                "select count(*) from account_deletion_step where operation_id=? and step like 'SRC:%'",
+                Long.class, operation.operationId()) == 0;
+        for (AccountDeletionDomainCleanup domain : legacy ? domains : List.<AccountDeletionDomainCleanup>of()) {
             try {
                 if (!domain.clean(operation))
                     complete = false;
@@ -109,11 +146,12 @@ public class AccountDeletionPersonalData {
                     user, user);
             execute("friend", "delete from friend where user_low_id=? or user_high_id=?", user, user);
             execute("user_block", "delete from user_block where blocker_user_id=? or blocked_user_id=?", user, user);
-            execute("recent_view", "delete from recent_view where user_id=?", user);
+            if (!legacyNovelRetired) {
+                execute("recent_view", "delete from recent_view where user_id=?", user);
+            }
             execute("board_post_view", "delete from board_post_view where viewer_id=?", user);
             execute("board_post_vote", "delete from board_post_vote where voter_id=?", user);
             cleanSupport(user);
-            cleanAccountBooks(user);
             if ("PENDING".equals(current.get("status"))) {
                 // 모든 소유 서비스가 끝날 때까지 이메일 재가입이 예약되므로 접수 전 시작해 늦게 커밋한 감사 값도 제거한다.
                 scrubAudit((String) current.get("audit_identity"), Instant.now());
@@ -131,12 +169,15 @@ public class AccountDeletionPersonalData {
      * @return 객체와 쓰기 기록이 모두 정리됐으면 true, 아직 확인할 내용이 있으면 false
      */
     public boolean cleanObjects(String operationId) {
-        // BE_DATA가 객체 키를 추가할 수 있으므로 그 단계 완료 이전에는 객체 단계를 확정하지 않는다.
+        // 기존 통합 단계와 분리한 정리기가 모두 끝나기 전에는 객체 정리를 확정하지 않는다.
         if (jdbc.queryForObject(
                     "select count(*) from account_deletion_step where operation_id=? and step='BE_DATA' and status='COMPLETED'",
                     Long.class, operationId)
-                != 1)
+                != 1 || jdbc.queryForObject(
+                        "select count(*) from account_deletion_step where operation_id=? and step like 'SRC:%' and status<>'COMPLETED'",
+                        Long.class, operationId) != 0)
             return false;
+
         ImageStoragePort objects = storage.getIfAvailable();
         if (objects == null)
             return false;
@@ -204,54 +245,17 @@ public class AccountDeletionPersonalData {
         }
     }
 
-    private void cleanAccountBooks(long userId) {
-        if (!table("account_book"))
-            return;
-        // 공유 가계부는 다른 활성 계정 중 가장 오래된 멤버에게 넘기고 공동 거래 내역은 유지한다.
-        List<Long> books = jdbc.queryForList(
-                "select id from account_book where user_id=? order by id for update", Long.class, userId);
-        for (long book : books) {
-            List<Long> remaining = table("account_book_member")
-                    ? jdbc.queryForList(
-                              "select m.user_id from account_book_member m join `user` u on u.id=m.user_id where m.account_book_id=? and m.user_id<>? and m.deleted=false and u.account_state='ACTIVE' order by m.id limit 1",
-                              Long.class, book, userId)
-                    : List.of();
-            if (!remaining.isEmpty()) {
-                long successor = remaining.getFirst();
-                jdbc.update("update account_book set user_id=? where id=?", successor, book);
-                jdbc.update(
-                        "update account_book_member set role='OWNER' where account_book_id=? and user_id=? and deleted=false",
-                        book, successor);
-            } else {
-                // 혼자 쓰던 가계부의 자식 레코드만 FK 순서로 제거한다. 전역 통화/영수증 규칙은 지우지 않는다.
-                for (String child : List.of("receipt_batch_registration", "account_book_invitation",
-                             "account_book_member", "account_book_monthly_goals", "account_book_transactions",
-                             "account_book_fixed_cost", "account_book_category")) {
-                    execute(child, "delete from " + child + " where account_book_id=?", book);
-                }
-                jdbc.update("delete from account_book where id=?", book);
-            }
-        }
-        // 계정 삭제 시 대기 중인 분석 설명을 지우고, 이미 시작한 작업은 결과를 남기지 않게 한다.
-        execute("account_book_spending_analysis_job", """
-                update account_book_spending_analysis_job
-                set status=case when status='QUEUED' then 'CANCELED' else 'CANCELING' end, request_json=null
-                where requested_by=? and status in ('QUEUED', 'RUNNING')
-                """, userId);
-        execute("account_book_member", "delete from account_book_member where user_id=?", userId);
-        execute("account_book_invitation",
-                "delete from account_book_invitation where inviter_user_id=? or invitee_user_id=?", userId, userId);
-        execute("receipt_batch_registration", "delete from receipt_batch_registration where user_id=?", userId);
-    }
-
+    // 작업이 아직 이메일을 예약하는 동안 그 주소에 해당하는 감사 기록을 기준 시각까지 익명화한다.
     private void scrubAudit(String email, Instant requestedAt) {
         if (email == null)
             return;
         // 역사적 이메일 감사 값만 변경한다. 같은 이메일의 재가입 이후 생성/수정된 데이터는 건드리지 않는다.
+        Map<String, Set<String>> audit = auditColumns();
         for (String table : tables()) {
-            Set<String> columns = columns(table);
+            Set<String> columns = audit.getOrDefault(table, Set.of());
             for (String field : List.of("created_by", "updated_by")) {
                 String time = field.equals("created_by") ? "created_at" : "updated_at";
+                // 감사 필드와 해당 시각 필드가 모두 존재하는 테이블에만 변경을 실행한다.
                 if (columns.contains(field) && columns.contains(time)) {
                     jdbc.update("update `" + table + "` set " + field + "='DELETED' where " + field + "=? and " + time
                                     + "<=?",
@@ -285,14 +289,20 @@ public class AccountDeletionPersonalData {
         });
     }
 
-    private Set<String> columns(String table) {
-        return jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Set<String>>) connection -> {
-            Set<String> result = new HashSet<>();
+    // 전체 스키마를 테이블마다 재조회하지 않고 한 번 읽어 감사 열 네 종류만 분류한다.
+    private Map<String, Set<String>> auditColumns() {
+        Set<String> fields = Set.of("created_by", "updated_by", "created_at", "updated_at");
+        return jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Map<String, Set<String>>>) connection -> {
+            Map<String, Set<String>> result = new HashMap<>();
             try (var rows = connection.getMetaData().getColumns(
                          connection.getCatalog(), connection.getSchema(), "%", "%")) {
-                while (rows.next())
-                    if (table.equalsIgnoreCase(rows.getString("TABLE_NAME")))
-                        result.add(rows.getString("COLUMN_NAME").toLowerCase(Locale.ROOT));
+                while (rows.next()) {
+                    String field = rows.getString("COLUMN_NAME").toLowerCase(Locale.ROOT);
+                    if (fields.contains(field)) {
+                        String table = rows.getString("TABLE_NAME").toLowerCase(Locale.ROOT);
+                        result.computeIfAbsent(table, ignored -> new HashSet<>()).add(field);
+                    }
+                }
             }
             return result;
         });

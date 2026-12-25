@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.accountbook.accountbook.controller;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jp.co.translacat.domain.accountbook.accountbook.dto.AccountBookSummaryResponseDto;
@@ -11,6 +12,8 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "accountbook-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequestMapping("/api/v1/account-books/{accountBookId}/summary")
 @RequiredArgsConstructor
 @Validated

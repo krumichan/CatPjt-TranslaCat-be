@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.accountbook.transaction.controller;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import jp.co.translacat.domain.accountbook.transaction.dto.ReceiptAnalysisResponseDto;
 import jp.co.translacat.domain.accountbook.transaction.dto.ReceiptRuntimeIdentityResponseDto;
 import jp.co.translacat.domain.accountbook.transaction.facade.AccountBookReceiptAnalysisFacade;
@@ -13,6 +14,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 @RestController
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "accountbook-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/account-books/{accountBookId}/transactions")
 public class AccountBookReceiptAnalysisController {

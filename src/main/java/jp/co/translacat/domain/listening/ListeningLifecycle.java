@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import jp.co.translacat.domain.user.deletion.AccountDataLifecycleAccess;
 import jp.co.translacat.domain.user.deletion.AccountDeletionDomainCleanup;
 import jp.co.translacat.domain.user.deletion.AccountDeletionStore;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -13,7 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /** 듣기 표시 쓰기와 탈퇴 처리의 순서를 계정 잠금으로 조정한다. */
 @Component
-@ConditionalOnProperty(name = "listening.enabled", havingValue = "true")
+@ConditionalOnExpression("${listening.enabled:false} or ${listening.cleanup-enabled:false}")
 class ListeningLifecycle implements AccountDeletionDomainCleanup {
     private final ListeningClient client;
     private final AccountDataLifecycleAccess accounts;

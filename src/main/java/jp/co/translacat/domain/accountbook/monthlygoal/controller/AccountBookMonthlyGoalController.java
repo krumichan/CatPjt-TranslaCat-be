@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.accountbook.monthlygoal.controller;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import jakarta.validation.Valid;
 import jp.co.translacat.domain.accountbook.monthlygoal.dto.AccountBookMonthlyGoalListItemResponseDto;
 import jp.co.translacat.domain.accountbook.monthlygoal.dto.AccountBookMonthlyGoalRequestDto;
@@ -15,6 +16,8 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "accountbook-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequestMapping("/api/v1/account-books/{accountBookId}/monthly-goals")
 @RequiredArgsConstructor
 public class AccountBookMonthlyGoalController {

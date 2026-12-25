@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.currency.controller;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import jp.co.translacat.domain.currency.dto.AdminCurrencyResponseDto;
@@ -16,6 +17,8 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "accountbook-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequestMapping("/api/v1/admin/currencies")
 @RequiredArgsConstructor
 @PreAuthorize("hasRole('ADMIN')")

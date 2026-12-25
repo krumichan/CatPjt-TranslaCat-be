@@ -11,24 +11,24 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class NovelReaderQueryService {
-    private final NovelEmbeddedService embedded;
+    private final NovelGateway gateway;
     private final RecentViewService recentViews;
 
-    public NovelReaderQueryService(NovelEmbeddedService embedded) {
-        this(embedded, null);
+    public NovelReaderQueryService(NovelGateway gateway) {
+        this(gateway, null);
     }
 
     @Autowired
-    public NovelReaderQueryService(NovelEmbeddedService embedded, RecentViewService recentViews) {
-        this.embedded = embedded;
+    public NovelReaderQueryService(NovelGateway gateway, RecentViewService recentViews) {
+        this.gateway = gateway;
         this.recentViews = recentViews;
     }
 
     public JsonNode reader(long actor, NovelReaderAddress address) {
-        return recordVisit(address, embedded.reader(actor, address), "ko");
+        return recordVisit(address, gateway.reader(actor, address), "ko");
     }
     public JsonNode reader(long actor, NovelReaderAddress address, String targetLanguage) {
-        return recordVisit(address, embedded.reader(actor, address, targetLanguage), targetLanguage);
+        return recordVisit(address, gateway.reader(actor, address, targetLanguage), targetLanguage);
     }
 
     // 유효한 최초 회차 조회에 대해서만 언어와 제목을 열람 이력에 기록하고 스냅샷은 그대로 반환한다.
@@ -60,15 +60,15 @@ public class NovelReaderQueryService {
         return snapshot;
     }
     public JsonNode glossary(long actor, NovelReaderAddress address) {
-        return embedded.glossary(actor, address);
+        return gateway.glossary(actor, address);
     }
     public JsonNode glossary(long actor, NovelReaderAddress address, String targetLanguage) {
-        return embedded.glossary(actor, address, targetLanguage);
+        return gateway.glossary(actor, address, targetLanguage);
     }
     public JsonNode status(long actor, NovelReaderAddress address, String jobId) {
         if (jobId == null || !jobId.matches("[A-Za-z0-9_-]{1,128}")) {
             throw new NovelGatewayException(400, "NOVEL_REQUEST_INVALID", false);
         }
-        return embedded.status(actor, address, jobId);
+        return gateway.status(actor, address, jobId);
     }
 }

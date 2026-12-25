@@ -1,5 +1,7 @@
 package jp.co.translacat.domain.user.deletion;
 
+import jp.co.translacat.domain.accountbook.lifecycle.LegacyAccountBookCleanup;
+
 import jp.co.translacat.domain.user.profile.storage.port.ImageStoragePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,8 +67,27 @@ class AccountDeletionPersonalDataTest {
         voice = domain("VOICE");
         var beans = new StaticListableBeanFactory();
         beans.addBean("storage", storage);
+        var manager = new DataSourceTransactionManager(source);
         cleanup = new AccountDeletionPersonalData(jdbc, beans.getBeanProvider(ImageStoragePort.class),
-                List.of(novel, voice), new DataSourceTransactionManager(source));
+                List.of(novel, voice, new LegacyAccountBookCleanup(jdbc, manager)), manager);
+    }
+
+    // 같은 이름을 가진 실제 로컬 소유자만 해당 영속 단계를 완료할 수 있다.
+    @Test
+    void cleanupIsRoutedToTheOriginalOwnerOnly() {
+        // 준비
+        var current = context();
+
+        // 실행
+        boolean missing = cleanup.cleanOwner("SRC:LISTENING", current);
+        boolean handled = cleanup.cleanOwner("SRC:VOICE", current);
+
+        // 검증
+        assertThat(cleanup.ownerSteps()).containsExactly("SRC:ACCOUNTBOOK", "SRC:NOVEL", "SRC:VOICE");
+        assertThat(missing).isFalse();
+        assertThat(handled).isTrue();
+        verify(voice).clean(current);
+        verify(novel, never()).clean(any());
     }
 
     @Test

@@ -76,10 +76,15 @@ public class AccountDeletionService {
             // 상태/PII/전체 세션과 기기 연결/영속 작업 접수는 하나의 트랜잭션이다.
             Instant now = Instant.now();
             String auditIdentity = user.getEmail();
-            store.create(request.operationId(), userId, request.receiptSecret(), auditIdentity, now);
+            store.create(request.operationId(), userId, request.receiptSecret(), auditIdentity, now,
+                    remote.absentServices());
             store.addRequiredSteps(request.operationId(), remote.requiredFeatureSteps(), now);
+            store.addRequiredSteps(request.operationId(), personalData.ownerSteps(), now);
             store.consume(proof, now);
             personalData.captureProfileObjects(request.operationId(), userId);
+            // 삭제할 객체 식별자를 먼저 확보한 후 계정을 차단한다. 그다음 모든 기기·세션과 프로필을 같은 트랜잭션에서 정리한다.
+
+            // 프로필 객체 키를 파일 정리 단계에 맡긴 뒤 로그인과 데이터 변경이 중단되도록 계정 상태를 전환한다.
             user.requestDeletion(now);
             entities.flush();
             jdbc.update("update `user` set public_id=?,created_by='DELETED',updated_by='DELETED' where id=?",

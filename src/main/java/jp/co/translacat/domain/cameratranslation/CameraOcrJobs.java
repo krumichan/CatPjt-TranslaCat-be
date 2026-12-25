@@ -11,7 +11,6 @@ import jp.co.translacat.domain.user.deletion.AccountDataLifecycleAccess;
 import jp.co.translacat.domain.user.deletion.AccountDeletionDomainCleanup;
 import jp.co.translacat.domain.user.deletion.AccountDeletionStore;
 import org.springframework.http.HttpStatus;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -122,8 +121,6 @@ class CameraOcrJobs implements AccountDeletionDomainCleanup {
     }
 
     /** OCR 전용 실행기에서 만료를 정리하고 인수한 작업 하나를 처리한다. */
-    @Scheduled(scheduler = "cameraOcrScheduler", fixedDelayString = "${camera-translation.poll-ms:500}",
-            initialDelay = 1_000)
     public void run() {
         if (!cipher.available()) {
             return;
@@ -148,7 +145,6 @@ class CameraOcrJobs implements AccountDeletionDomainCleanup {
     }
 
     /** 키 제거로 새 인식이 꺼져도 기존 암호문과 상태의 만료를 계속 청소한다. */
-    @Scheduled(scheduler = "cameraOcrScheduler", fixedDelay = 10_000, initialDelay = 1_000)
     public void expireWithoutKey() {
         if (!cipher.available()) {
             store.expireIfProvisioned(Instant.now());

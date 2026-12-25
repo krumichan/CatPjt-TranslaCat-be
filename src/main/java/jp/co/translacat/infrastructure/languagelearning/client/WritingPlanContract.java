@@ -9,6 +9,7 @@ import java.util.Set;
 /** 새 비점수 계획의 수량·완료·비공개 답안 경계를 중계 전에 검증한다. */
 final class WritingPlanContract {
     static final String POLICY = "curated-writing-variable-n-v1";
+    private static final String FEEDBACK_RESPONSE_V1 = "curated-writing-feedback-response-v1";
 
     private WritingPlanContract() {
     }
@@ -106,6 +107,12 @@ final class WritingPlanContract {
                         fail();
                     if (succeeded) {
                         JsonNode result = state.path("result");
+                        if (result.has("responseVersion")) {
+                            validateFeedbackResponse(result);
+                            continue;
+                        }
+
+                        // 버전 표식이 없던 저장 응답에는 당시의 정책별 계약을 적용한다.
                         if (!Set.of("curated-writing-feedback-v1", "curated-writing-feedback-v2",
                                         "curated-writing-feedback-v3", "curated-writing-feedback-v4",
                                         "curated-writing-feedback-v5", "curated-writing-feedback-v6",
@@ -165,6 +172,29 @@ final class WritingPlanContract {
         if ("READY".equals(status) && acquired != target)
             fail();
         return value;
+    }
+
+    // 공개 응답 버전과 전송 필드의 타입을 확인한다. 평가 정책은 불투명한 이력 식별자다.
+    private static void validateFeedbackResponse(JsonNode result) {
+        JsonNode policy = result.path("policyVersion");
+        if (!FEEDBACK_RESPONSE_V1.equals(result.path("responseVersion").textValue())
+                || !policy.isTextual() || policy.textValue().isBlank()
+                || !"REFERENCE_ONLY".equals(result.path("resultPolicy").textValue())) {
+            fail();
+        }
+
+        // 처리 결과가 배열과 객체로 전달됐는지 검사한다. 근거의 의미와 교정 권한은 LL이 확인한다.
+        for (String field : Set.of("observations", "necessaryCorrections", "optionalAlternatives", "uncertainties")) {
+            JsonNode rows = result.path(field);
+            if (!rows.isArray()) {
+                fail();
+            }
+            for (JsonNode row : rows) {
+                if (!row.isObject()) {
+                    fail();
+                }
+            }
+        }
     }
 
     // 서버 교정 버전·해시와 선택적 제안 상태를 검증한다. 실패 응답에는 코드만 있고 제안 내용은 비어 있어야 한다.

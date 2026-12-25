@@ -18,6 +18,12 @@ repositories {
     mavenCentral()
 }
 
+// 표준 Core는 AI 서버만 호출한다. 이전 어댑터가 필요한 빌드만 SDK와 해당 소스를 함께 복원한다.
+def legacyGemini = providers.gradleProperty('legacyGemini').map { it.toBoolean() }.orElse(false).get()
+if (!legacyGemini) {
+    sourceSets.main.java.exclude 'jp/co/translacat/infrastructure/client/ai/gemini/**'
+}
+
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-security'
     implementation 'org.springframework.boot:spring-boot-starter-web'
@@ -54,8 +60,9 @@ dependencies {
     implementation 'io.github.resilience4j:resilience4j-spring-boot3:2.3.0'
     implementation 'org.springframework.boot:spring-boot-starter-aop'
 
-    // Spring AI Google GenAI
-    implementation 'org.springframework.ai:spring-ai-starter-model-google-genai:1.1.2'
+    if (legacyGemini) {
+        implementation 'org.springframework.ai:spring-ai-starter-model-google-genai:1.1.2'
+    }
 
     // analysis html
     implementation 'org.jsoup:jsoup:1.15.3'

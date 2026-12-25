@@ -81,8 +81,20 @@ public class ChatCoreDirectoryController {
         Map<Long, User> found = new LinkedHashMap<>();
         List<Long> missingIds = new ArrayList<>();
         List<String> missingPublicIds = new ArrayList<>();
-        for (Long id : new LinkedHashSet<>(ids)) {
-            users.findById(id).ifPresentOrElse(user -> found.put(user.getId(), user), () -> missingIds.add(id));
+        // JPA의 결과 순서는 요청 순서와 다를 수 있으므로 한 번 읽은 뒤 원래 ID 순서로 투영한다.
+        Set<Long> requestedIds = new LinkedHashSet<>(ids);
+        Map<Long, User> usersById = new HashMap<>();
+        if (!requestedIds.isEmpty()) {
+            for (User user : users.findAllById(requestedIds)) {
+                usersById.put(user.getId(), user);
+            }
+        }
+        for (Long id : requestedIds) {
+            User user = usersById.get(id);
+            if (user == null)
+                missingIds.add(id);
+            else
+                found.put(user.getId(), user);
         }
         for (String publicId : new LinkedHashSet<>(publicIds)) {
             users.findByPublicId(publicId)

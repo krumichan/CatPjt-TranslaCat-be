@@ -15,12 +15,12 @@ import java.util.concurrent.Semaphore;
 /** 기존 리더와 같은 권한과 회차 주소로 원문 범위만 받아 조회한다. */
 @RestController
 public class NovelExpressionController {
-    private final NovelEmbeddedService reader;
+    private final NovelGateway reader;
     private final NovelExpressionService expressions;
     private final Semaphore slots = new Semaphore(4);
 
     /** 리더의 원문 조회와 문맥 설명을 연결한다. */
-    public NovelExpressionController(NovelEmbeddedService reader, NovelExpressionService expressions) {
+    public NovelExpressionController(NovelGateway reader, NovelExpressionService expressions) {
         this.reader = reader;
         this.expressions = expressions;
     }

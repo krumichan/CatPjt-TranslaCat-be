@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.accountbook.analysis.service;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -12,6 +13,8 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 @Component
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "accountbook-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequiredArgsConstructor
 public class SpendingAnalysisJobWorker {
     private static final int WORKERS = 2;

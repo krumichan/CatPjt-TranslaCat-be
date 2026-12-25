@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.accountbook.transaction.controller;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import jakarta.validation.Valid;
 import jp.co.translacat.domain.accountbook.transaction.dto.AccountBookTransactionResponseDto;
 import jp.co.translacat.domain.accountbook.transaction.dto.ReceiptBatchRequestDto;
@@ -16,6 +17,8 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "accountbook-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/account-books/{accountBookId}/transactions")
 public class ReceiptBatchController {

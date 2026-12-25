@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.cameratranslation;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import jp.co.translacat.domain.cameratranslation.CameraTranslationDtos.Accepted;
 import jp.co.translacat.domain.cameratranslation.CameraTranslationDtos.JobView;
 import jp.co.translacat.domain.cameratranslation.CameraTranslationDtos.TranslationRequest;
@@ -30,6 +31,8 @@ import static org.springframework.http.HttpStatus.ACCEPTED;
 
 /** 인증된 모바일 클라이언트에 카메라의 텍스트 번역과 추가 OCR을 제공한다. */
 @RestController
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "capture-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequestMapping(value = "/api/v1/image-translation", produces = MediaType.APPLICATION_JSON_VALUE)
 public class CameraTranslationController {
     private final CameraTextTranslation translation;

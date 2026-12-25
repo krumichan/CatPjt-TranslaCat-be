@@ -2,7 +2,7 @@ package jp.co.translacat.domain.listening;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -18,7 +18,7 @@ import java.time.Duration;
 
 /** Core가 검증한 계정으로만 듣기 내부 API를 호출한다. */
 @Component
-@ConditionalOnProperty(name = "listening.enabled", havingValue = "true")
+@ConditionalOnExpression("${listening.enabled:false} or ${listening.cleanup-enabled:false}")
 class ListeningClient {
     private final RestClient client;
     private final java.net.URI health;

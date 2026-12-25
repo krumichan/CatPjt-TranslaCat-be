@@ -259,6 +259,72 @@ class AccountDeletionPersistenceTest {
         verify(remote, times(2)).delete(eq("LL"), any());
     }
 
+    // 서비스의 공개 기능이 중단되어도 이미 접수된 삭제 의무는 사라지지 않는다.
+    @Test
+    void ownerUnavailableAfterAcceptanceBlocksCompletionUntilAcknowledged() {
+        // 준비: 한 소유자의 처리기를 끄기 전에 동일한 탈퇴 접수 트랜잭션에 단계를 기록한다.
+        User user = user(false);
+        String sid = session(user);
+        var request = request(user, reauth.password(user.getId(), sid, "current-password").reauthenticationToken());
+        when(personal.ownerSteps()).thenReturn(List.of("SRC:LISTENING"));
+        service.request(user.getId(), sid, request);
+        when(personal.ownerSteps()).thenReturn(List.of("SRC:VOICE"));
+        when(remote.delete(anyString(), any())).thenReturn(true);
+        when(personal.clean(any())).thenReturn(true);
+        when(personal.cleanObjects(any())).thenReturn(true);
+
+        // 실행: 누락된 처리기는 완료하지 못하며 다른 소유자가 해당 의무를 대신할 수 없다.
+        worker.process(request.operationId());
+        assertThat(store.remaining(request.operationId())).containsExactly("SRC:LISTENING");
+        assertThat(store.operation(request.operationId(), false).orElseThrow().status()).isEqualTo("PENDING");
+
+        // 검증: 원래 처리기가 복구되면 같은 작업으로 재시도하고 이미 완료한 원격 요청은 반복하지 않는다.
+        when(personal.cleanOwner(eq("SRC:LISTENING"), any())).thenReturn(true);
+        jdbc.update("update account_deletion_step set next_attempt_at=? where operation_id=?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(1)), request.operationId());
+        worker.process(request.operationId());
+        assertThat(store.operation(request.operationId(), false).orElseThrow().status()).isEqualTo("COMPLETED");
+        verify(remote, times(1)).delete(eq("CHAT"), any());
+    }
+
+    // 선택 서비스를 사용하지 않는 환경에서도 Core 및 다른 서비스의 필수 단계는 유지한다.
+    @Test
+    void absenceAffectsNewRequestsOnly() {
+        // 준비
+        User user = user(false);
+        String sid = session(user);
+        var proof = reauth.password(user.getId(), sid, "current-password");
+        var request = request(user, proof.reauthenticationToken());
+        when(remote.absentServices()).thenReturn(List.of("LL"));
+
+        // 실행
+        service.request(user.getId(), sid, request);
+        when(remote.absentServices()).thenReturn(List.of("CHAT"));
+
+        // 검증
+        assertThat(store.remaining(request.operationId())).containsExactlyInAnyOrder("CHAT", "BE_DATA", "BE_OBJECTS");
+    }
+
+    // 과거 버전의 미완료 작업은 처음 확인했을 때의 소유자만 한 번 저장한다.
+    @Test
+    void legacyOperationPinsOwnersOnceBeforeRetry() {
+        // 준비
+        User user = user(false);
+        String id = UUID.randomUUID().toString();
+        store.create(id, user.getId(), "receipt", "synthetic", Instant.now());
+
+        // 실행
+        TransactionTemplate tx = new TransactionTemplate(manager);
+        tx.executeWithoutResult(status -> {
+            store.operation(id, true).orElseThrow();
+            store.pinLegacyOwners(id, List.of("SRC:LISTENING"), Instant.now());
+            store.pinLegacyOwners(id, List.of("SRC:VOICE"), Instant.now());
+        });
+
+        // 검증
+        assertThat(store.remaining(id)).containsOnlyOnce("SRC:LISTENING").doesNotContain("SRC:VOICE");
+    }
+
     @Test
     void wrongReceiptCannotRevealStatusAndExpiredHashIsRemovedWithoutRecreatingOperation() {
         // 준비

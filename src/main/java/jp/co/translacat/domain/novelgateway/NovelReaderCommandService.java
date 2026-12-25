@@ -12,7 +12,7 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class NovelReaderCommandService {
-    private final NovelEmbeddedService embedded;
+    private final NovelGateway gateway;
 
     public record TranslationStart(String revision, String idempotencyKey, boolean retryFailed, String targetLanguage) {
         public TranslationStart(String revision, String idempotencyKey, boolean retryFailed) {
@@ -62,13 +62,11 @@ public class NovelReaderCommandService {
         public AudioRequest {
             targetLanguage = jp.co.translacat.novel.domain.NovelTargetLanguage.normalize(targetLanguage);
             voice = voice == null ? "marin" : voice;
-            if (!java.util.Set.of("marin", "cedar", "fish-audio-01", "fish-audio-02",
-                            "qwen-prepared-01", "qwen-prepared-02").contains(voice)) {
+            // 공개 입력은 토큰 형식만 제한한다. 음성 종류와 언어 조합은 선택한 소설 서비스가 결정한다.
+            if (!voice.matches("[A-Za-z0-9_-]{1,128}")) {
                 throw new NovelGatewayException(400, "NOVEL_AUDIO_VOICE_INVALID", false);
             }
-            if ((voice.startsWith("fish-audio-") || voice.startsWith("qwen-prepared-")) && !"ja".equals(language)) {
-                throw new NovelGatewayException(400, "NOVEL_AUDIO_VOICE_LANGUAGE_INVALID", false);
-            }
+
             requireToken(revision, 128);
             requireToken(segmentId, 160);
             if (afterSegmentId != null) {
@@ -119,7 +117,7 @@ public class NovelReaderCommandService {
 
     public JsonNode repair(long actor, NovelReaderAddress address, String jobId, RepairRequest request) {
         requireToken(jobId, 128);
-        return embedded.repair(actor, address, jobId, request);
+        return gateway.repair(actor, address, jobId, request);
     }
 
     public record GlossaryUpdate(String expectedVersion, java.util.Map<String, String> terms, String targetLanguage) {
@@ -141,20 +139,20 @@ public class NovelReaderCommandService {
     }
 
     public JsonNode start(long actor, NovelReaderAddress address, TranslationStart request) {
-        return embedded.start(actor, address, request);
+        return gateway.start(actor, address, request);
     }
     public JsonNode cancel(long actor, NovelReaderAddress address, String jobId) {
         // 취소도 조회와 같은 작업 ID 경계를 적용한다. 소유권·완료 상태는 소설 서비스가 검증한다.
         if (jobId == null || !jobId.matches("[A-Za-z0-9_-]{1,128}")) {
             throw new NovelGatewayException(400, "NOVEL_REQUEST_INVALID", false);
         }
-        return embedded.cancel(actor, address, jobId);
+        return gateway.cancel(actor, address, jobId);
     }
     public JsonNode audio(long actor, NovelReaderAddress address, AudioRequest request) {
-        return embedded.audio(actor, address, request);
+        return gateway.audio(actor, address, request);
     }
     public JsonNode glossary(long actor, NovelReaderAddress address, GlossaryUpdate request) {
-        return embedded.glossary(actor, address, request);
+        return gateway.glossary(actor, address, request);
     }
 
     private static void requireToken(String value, int max) {

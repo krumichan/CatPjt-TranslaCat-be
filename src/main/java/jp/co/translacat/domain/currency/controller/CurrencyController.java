@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.currency.controller;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import io.swagger.v3.oas.annotations.Operation;
 import jp.co.translacat.domain.currency.dto.CurrencyResponseDto;
 import jp.co.translacat.domain.currency.service.CurrencyService;
@@ -13,6 +14,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 @RestController
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "accountbook-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/currencies")
 public class CurrencyController {

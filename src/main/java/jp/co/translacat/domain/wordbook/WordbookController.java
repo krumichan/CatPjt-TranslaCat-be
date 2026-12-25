@@ -1,5 +1,6 @@
 package jp.co.translacat.domain.wordbook;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import jp.co.translacat.domain.wordbook.WordbookTypes.CreateResult;
 import jp.co.translacat.domain.wordbook.WordbookTypes.Draft;
@@ -29,6 +30,8 @@ import java.util.Set;
 
 /** 인증 계정의 개인 단어장 외부 계약을 제공한다. */
 @RestController
+@ConditionalOnProperty(prefix = "translacat.embedded", name = "wordbook-enabled",
+        havingValue = "true", matchIfMissing = true)
 @RequestMapping(path = "/api/v1/wordbook/entries", produces = MediaType.APPLICATION_JSON_VALUE)
 class WordbookController {
     private static final Set<String> DRAFT_FIELDS =

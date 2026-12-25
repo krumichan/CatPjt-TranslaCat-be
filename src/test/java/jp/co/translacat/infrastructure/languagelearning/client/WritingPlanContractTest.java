@@ -145,6 +145,39 @@ class WritingPlanContractTest {
         assertThrows(LanguageLearningServiceException.class, () -> WritingPlanContract.plan(value));
     }
 
+    /** 공개 형식이 같은 미래 정책을 중계하고, 낯선 형식이나 깨진 배열은 차단한다. */
+    @Test
+    void versionedFeedbackIsIndependentOfEvaluationPolicy() {
+        // 준비: 제출 완료 비점수 응답에 아직 Core가 모르는 평가 정책을 사용한다.
+        var value = plan(1, 1);
+        value.put("personalizedFeedbackStatus", "ACTIVE_QA")
+                .put("submittedItemCount", 1)
+                .put("feedbackCompletedItemCount", 1)
+                .put("status", "COMPLETED");
+        var item = (ObjectNode) value.path("items").get(0);
+        item.put("answered", true);
+        item.putObject("reference").putArray("checklist").add("전달 내용");
+        var attempt = item.putArray("attempts").addObject();
+        attempt.put("answer", "My answer.").put("resultPolicy", "REFERENCE_ONLY").putNull("evaluation");
+        var feedback = attempt.putObject("feedback").put("status", "SUCCEEDED").put("canRetry", false);
+        var result = feedback.putObject("result");
+        result.put("policyVersion", "curated-writing-feedback-v99")
+                .put("responseVersion", "curated-writing-feedback-response-v1")
+                .put("resultPolicy", "REFERENCE_ONLY");
+        result.putArray("observations").addObject().put("requirementId", "C1");
+        result.putArray("necessaryCorrections");
+        result.putArray("optionalAlternatives");
+        result.putArray("uncertainties");
+
+        // 실행·검증: 알려진 형식만 허용하고 배열 구조 검사를 유지한다.
+        assertSame(value, WritingPlanContract.plan(value));
+        result.put("responseVersion", "curated-writing-feedback-response-v2");
+        assertThrows(LanguageLearningServiceException.class, () -> WritingPlanContract.plan(value));
+        result.put("responseVersion", "curated-writing-feedback-response-v1");
+        result.withArray("observations").add("malformed row");
+        assertThrows(LanguageLearningServiceException.class, () -> WritingPlanContract.plan(value));
+    }
+
     @Test
     void visibleRequirementsAreTextNotPrivateEvaluationKeys() {
         // 준비·실행

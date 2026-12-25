@@ -142,7 +142,30 @@ public class ChatCoreDirectoryStorageHttpTest {
         target.setId(74L);
         when(users.findById(74L)).thenReturn(Optional.of(target));
         when(users.existsById(74L)).thenReturn(true);
+        when(users.findAllById(any())).thenReturn(List.of(target, user));
         when(server.getBean(UserProfileRepository.class).findByUserIdInAndDeletedFalse(any())).thenReturn(List.of());
+    }
+
+    /** 여러 내부 ID를 한 SQL 호출로 읽고 요청 순서·누락 순서를 HTTP 응답에 유지한다. */
+    @Test
+    void accountLookupBatchesUserIdsAndKeepsRequestedOrder() throws Exception {
+        // 준비: 저장소는 역순으로 반환하지만 요청은 큰 ID가 먼저다.
+        clearInvocations(users, profiles);
+
+        // 실행
+        var response = json("/accounts/lookup", "chat:accounts:read",
+                "{\"userIds\":[" + ID + ",74,99," + ID + "],\"publicIds\":[]}");
+
+        // 검증: 중복 ID는 한 번만 투영하고 누락은 별도 배열로 돌려준다.
+        assertThat(response.statusCode()).isEqualTo(200);
+        var body = JSON.readTree(response.body());
+        assertThat(body.path("accounts").size()).isEqualTo(2);
+        assertThat(body.at("/accounts/0/userId").longValue()).isEqualTo(ID);
+        assertThat(body.at("/accounts/1/userId").longValue()).isEqualTo(74L);
+        assertThat(body.at("/missingUserIds/0").longValue()).isEqualTo(99L);
+        verify(users, times(1)).findAllById(any());
+        verify(users, never()).findById(any());
+        verify(profiles, times(1)).findByUserIdInAndDeletedFalse(any());
     }
 
     // 큰 ID의 정밀도와 비어 있는 실제 프로필, 누락 목록이 HTTP 계약대로 유지되는지 확인한다.

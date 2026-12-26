@@ -8,16 +8,43 @@ import org.springframework.core.type.filter.TypeFilter;
 
 /** 중단한 서비스의 공개 입구와 클라이언트를 함께 제외해 다른 서비스의 기동과 분리한다. */
 public final class OptionalServiceFilter implements TypeFilter, EnvironmentAware {
+    private static final String CAPTURE = "jp.co.translacat.domain.cameratranslation.";
+    private static final String WORDBOOK = "jp.co.translacat.domain.wordbook.";
     private CoreServiceModes modes;
+    private CoreServiceModes.Mode capture;
+    private CoreServiceModes.Mode wordbook;
 
     @Override
     public void setEnvironment(Environment environment) {
         modes = CoreServiceModes.from(environment);
+        capture = embeddedMode(environment, "capture");
+        wordbook = embeddedMode(environment, "wordbook");
+    }
+
+    // 쓰기 기능이 살아 있거나 명시적으로 퇴역시키지 않은 서비스는 기존 탈퇴 의무를 유지한다.
+    private static CoreServiceModes.Mode embeddedMode(Environment environment, String name) {
+        String prefix = "translacat.embedded." + name;
+        if (environment.getProperty(prefix + "-enabled", Boolean.class, true)) {
+            return CoreServiceModes.Mode.ACTIVE;
+        }
+
+        return environment.getProperty(prefix + "-cleanup-enabled", Boolean.class, true)
+                ? CoreServiceModes.Mode.CLEANUP_ONLY : CoreServiceModes.Mode.ABSENT;
     }
 
     @Override
     public boolean match(MetadataReader reader, MetadataReaderFactory factory) {
         String type = reader.getClassMetadata().getClassName();
+        // 내장 쓰기를 끄면 정리기와 해당 저장소만 남긴다. 신규 서비스가 추가돼도 자동 실행하지 않는다.
+        if (capture != CoreServiceModes.Mode.ACTIVE && type.startsWith(CAPTURE)) {
+            return capture == CoreServiceModes.Mode.ABSENT
+                    || !(type.equals(CAPTURE + "CameraOcrCleanup") || type.equals(CAPTURE + "CameraOcrStore"));
+        }
+        if (wordbook != CoreServiceModes.Mode.ACTIVE && type.startsWith(WORDBOOK)) {
+            return wordbook == CoreServiceModes.Mode.ABSENT
+                    || !(type.equals(WORDBOOK + "WordbookCleanup") || type.equals(WORDBOOK + "WordbookStore"));
+        }
+
         if (modes.chat() != CoreServiceModes.Mode.ACTIVE
                 && (type.startsWith("jp.co.translacat.infrastructure.chat.")
                 || type.equals("jp.co.translacat.domain.user.pushinstallation.PushInstallationInternalController"))) {

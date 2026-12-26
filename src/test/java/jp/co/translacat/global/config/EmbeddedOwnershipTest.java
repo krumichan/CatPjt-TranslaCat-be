@@ -25,7 +25,7 @@ class EmbeddedOwnershipTest {
         scanner.addIncludeFilter(new AnnotationTypeFilter(RestController.class));
         scanner.addIncludeFilter(new RegexPatternTypeFilter(Pattern.compile(
                 ".*\\.(AccountBookFixedCostBatch|SpendingAnalysisJobWorker|WordbookReplayWorker|CameraOcrWorker|WordbookCleanup"
-                        + "|CameraOcrJobs|NovelAccountDeletionCleanup|ListeningLifecycle)")));
+                        + "|CameraOcrCleanup|NovelAccountDeletionCleanup|ListeningLifecycle)")));
 
         String root = domain.startsWith("batch.") ? "jp.co.translacat." : "jp.co.translacat.domain.";
         return scanner.findCandidateComponents(root + domain).stream()
@@ -61,7 +61,7 @@ class EmbeddedOwnershipTest {
                 .withProperty("listening.cleanup-enabled", "true");
 
         assertThat(components(external, "wordbook")).containsExactly("WordbookCleanup");
-        assertThat(components(external, "cameratranslation")).containsExactly("CameraOcrJobs");
+        assertThat(components(external, "cameratranslation")).containsExactly("CameraOcrCleanup");
         assertThat(components(external, "listening")).containsExactly("ListeningLifecycle");
     }
 

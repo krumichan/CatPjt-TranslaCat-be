@@ -56,6 +56,7 @@ class CameraProductFlowTest {
     private JdbcTemplate jdbc;
     private CameraTranslationAi ai;
     private CameraOcrJobs jobs;
+    private CameraOcrCleanup cleanup;
     private MockMvc http;
 
     /** 운영 DDL을 H2에 맞춰 적재하고 두 합성 계정, OCR 대역과 단독 MVC 진입점을 초기화한다. */
@@ -75,8 +76,11 @@ class CameraProductFlowTest {
         // 계정 행과 작업 스키마를 만든 다음 실제 암복호화·저장 경로에 고정 키와 AI 대역을 넣는다.
         var cipher = new CameraOcrCipher(Base64.getEncoder().encodeToString(new byte[32]));
         ai = mock(CameraTranslationAi.class);
-        jobs = new CameraOcrJobs(new CameraOcrStore(jdbc), ai, cipher, new AccountDataLifecycleAccess(jdbc),
-                json, new DataSourceTransactionManager(dataSource));
+        var store = new CameraOcrStore(jdbc);
+        var accounts = new AccountDataLifecycleAccess(jdbc);
+        var manager = new DataSourceTransactionManager(dataSource);
+        jobs = new CameraOcrJobs(store, ai, cipher, accounts, json, manager);
+        cleanup = new CameraOcrCleanup(store, accounts, manager);
         http = MockMvcBuilders.standaloneSetup(new CameraTranslationController(new CameraTextTranslation(ai), jobs))
                 .setControllerAdvice(new CameraTranslationErrors())
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
@@ -193,8 +197,8 @@ class CameraProductFlowTest {
         when(operation.userId()).thenReturn(OWNER);
 
         // 실행 및 검증
-        jobs.requireReady();
-        assertThat(jobs.clean(operation)).isTrue();
+        cleanup.requireReady();
+        assertThat(cleanup.clean(operation)).isTrue();
     }
 
     /** 설치된 테이블의 컬럼 누락은 정상 미설치와 구분해 탈퇴 완료를 막는다. */
@@ -204,7 +208,7 @@ class CameraProductFlowTest {
         jdbc.execute("alter table camera_ocr_job drop column result_ciphertext");
 
         // 실행 및 검증
-        assertThatThrownBy(jobs::requireReady).isInstanceOf(org.springframework.dao.DataAccessException.class);
+        assertThatThrownBy(cleanup::requireReady).isInstanceOf(org.springframework.dao.DataAccessException.class);
     }
 
     // 합성 사용자 ID를 현재 스레드의 인증 컨텍스트에 등록해 MVC가 계정 소유권을 검사하게 한다.

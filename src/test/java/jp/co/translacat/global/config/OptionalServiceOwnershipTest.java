@@ -67,4 +67,50 @@ class OptionalServiceOwnershipTest {
         assertThatThrownBy(() -> CoreServiceModes.from(environment)).isInstanceOf(RuntimeException.class)
                 .as("알 수 없는 모드는 기동을 거부한다");
     }
+
+    // 다른 내장 서비스에 대한 설정을 건드리지 않고 공개 기능과 키·스케줄러를 함께 끈다.
+    @Test
+    void detachedCaptureOnlyKeepsDeletionWithoutAiOrCipher() {
+        var settings = new MockEnvironment().withProperty("translacat.embedded.capture-enabled", "false")
+                .withProperty("camera-translation.ocr-key", "unused");
+
+        var scanner = components(settings);
+
+        assertThat(scanner.findCandidateComponents("jp.co.translacat.domain.cameratranslation"))
+                .extracting(bean -> bean.getBeanClassName())
+                .containsExactlyInAnyOrder("jp.co.translacat.domain.cameratranslation.CameraOcrCleanup",
+                        "jp.co.translacat.domain.cameratranslation.CameraOcrStore");
+        assertThat(scanner.findCandidateComponents("jp.co.translacat.domain.wordbook"))
+                .extracting(bean -> bean.getBeanClassName())
+                .contains("jp.co.translacat.domain.wordbook.WordbookController");
+    }
+
+    // 정리 전용 상태, 명시적인 퇴역과 재활성화를 같은 설정으로 검증한다.
+    @Test
+    void retiringEmbeddedServicesRequiresBothSwitchesOff() {
+        var settings = new MockEnvironment().withProperty("translacat.embedded.wordbook-enabled", "false")
+                .withProperty("translacat.embedded.capture-cleanup-enabled", "false");
+        String words = "jp.co.translacat.domain.wordbook";
+        String camera = "jp.co.translacat.domain.cameratranslation";
+
+        // 쓰기 진행 중에는 정리기를 강제로 끌 수 없다.
+        var first = components(settings);
+        assertThat(first.findCandidateComponents(words)).extracting(bean -> bean.getBeanClassName())
+                .containsExactlyInAnyOrder(words + ".WordbookCleanup", words + ".WordbookStore");
+        assertThat(first.findCandidateComponents(camera)).extracting(bean -> bean.getBeanClassName())
+                .contains(camera + ".CameraOcrCleanup", camera + ".CameraOcrJobs");
+
+        // 두 모듈을 모두 퇴역시켜도 다른 기능은 남는다.
+        settings.setProperty("translacat.embedded.capture-enabled", "false");
+        settings.setProperty("translacat.embedded.wordbook-cleanup-enabled", "false");
+        var retired = components(settings);
+        assertThat(retired.findCandidateComponents(camera)).isEmpty();
+        assertThat(retired.findCandidateComponents(words)).isEmpty();
+        assertThat(retired.findCandidateComponents("jp.co.translacat.infrastructure.chat")).isNotEmpty();
+
+        // 내장 쓰기를 다시 켜면 같은 정리 책임과 API가 복구된다.
+        settings.setProperty("translacat.embedded.wordbook-enabled", "true");
+        assertThat(components(settings).findCandidateComponents(words)).extracting(bean -> bean.getBeanClassName())
+                .contains(words + ".WordbookCleanup", words + ".WordbookController");
+    }
 }

@@ -8,8 +8,6 @@ import jp.co.translacat.domain.cameratranslation.CameraTranslationDtos.Accepted;
 import jp.co.translacat.domain.cameratranslation.CameraTranslationDtos.JobStatus;
 import jp.co.translacat.domain.cameratranslation.CameraTranslationDtos.JobView;
 import jp.co.translacat.domain.user.deletion.AccountDataLifecycleAccess;
-import jp.co.translacat.domain.user.deletion.AccountDeletionDomainCleanup;
-import jp.co.translacat.domain.user.deletion.AccountDeletionStore;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -27,7 +25,7 @@ import java.util.UUID;
 
 /** 소유자가 요청한 정지 이미지 OCR의 단기 접수·취소·복구를 관리한다. */
 @Service
-class CameraOcrJobs implements AccountDeletionDomainCleanup {
+class CameraOcrJobs {
     private static final Duration JOB_TIMEOUT = Duration.ofSeconds(20);
     private static final Duration CALL_TIMEOUT = Duration.ofSeconds(8);
     private static final Duration RETENTION = Duration.ofMinutes(15);
@@ -226,34 +224,5 @@ class CameraOcrJobs implements AccountDeletionDomainCleanup {
         } catch (NoSuchAlgorithmException failure) {
             throw CameraTranslationProblem.unavailable();
         }
-    }
-
-    /** 계정 정리 오케스트레이터에 카메라가 소유한 영역의 이름을 제공한다. */
-    @Override
-    public String domain() {
-        return "CAMERA_TRANSLATION";
-    }
-
-    /** 신규 SQL 적용 전에도 기존 계정 탈퇴를 허용하며 설치 중 스키마 오류는 보고한다. */
-    @Override
-    public void requireReady() {
-        store.provisioned();
-    }
-
-    /** 탈퇴가 수락된 계정의 작업 데이터와 재전송 기록을 같은 경계에서 제거한다. */
-    @Override
-    public boolean clean(AccountDeletionStore.Operation operation) {
-        return Boolean.TRUE.equals(transactions.execute(status -> {
-            if (!store.provisioned()) {
-                return true;
-            }
-
-            // 카메라 SQL이 설치된 경우 삭제 접수 상태를 잠근 다음에만 계정 행 전체를 지운다.
-            if (!accounts.lockDeletionAccepted(operation.userId())) {
-                return false;
-            }
-            store.deleteOwner(operation.userId());
-            return true;
-        }));
     }
 }

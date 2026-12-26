@@ -1,5 +1,8 @@
 package jp.co.translacat.infrastructure.client.ai.server;
 
+import jp.co.translacat.global.config.AiServiceConnection;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jp.co.translacat.domain.accountbook.analysis.dto.SpendingAnalysisDtos;
@@ -26,15 +29,25 @@ public class AiServerClient {
     private final ExternalApiClient apiClient;
     private final ObjectMapper objectMapper;
 
-    @Value("${ai-server.url}") private String aiServerUrl;
+    private String aiServerUrl;
+    private String apiKey;
+    private boolean disconnected;
 
-    @Value("${ai-server.api-key}") private String apiKey;
+    // 연결 해제 시 이전 주소와 자격을 읽지 않고 요청 경계에서 실패하도록 설정한다.
+    @Autowired
+    void configureAi(Environment environment) {
+        var connection = AiServiceConnection.shared(environment);
+        aiServerUrl = connection.url();
+        apiKey = connection.key();
+        disconnected = !connection.enabled();
+    }
 
     @Value("${receipt-runtime.expected-run-id:}") private String expectedReceiptRunId;
 
     @Value("${receipt-runtime.expected-source-fingerprint:}") private String expectedReceiptSourceFingerprint;
 
     public String callFileConversion(MultipartFile file) {
+        requireAi();
         String url = aiServerUrl + "/api/v1/stt/transcribe";
 
         MultipartBodyBuilder builder = new MultipartBodyBuilder();
@@ -54,6 +67,7 @@ public class AiServerClient {
     }
 
     public List<String> callBatchTranslation(List<String> texts, String type) {
+        requireAi();
         String url = aiServerUrl + "/api/v1/translate/batch";
 
         Map<String, Object> request = new HashMap<>();
@@ -84,11 +98,19 @@ public class AiServerClient {
         }
     }
 
+    // 분리한 기능은 본문을 읽거나 내부 전송을 시작하기 전에 기존 통신 오류로 반환한다.
+    private void requireAi() {
+        if (disconnected) {
+            throw new AiServerCommunicationException("AI service disabled", new IllegalStateException("AI disabled"));
+        }
+    }
+
     private Map<String, String> basicHeader() {
         return Map.of("X-API-KEY", apiKey);
     }
 
     public SpendingAnalysisDtos.AiResponse callSpendingAnalysis(SpendingAnalysisDtos.AiRequest request) {
+        requireAi();
         // 두 단계 의미 검토의 대기 예산은 이 기능에만 적용한다. 재시도는 하지 않는다.
         long started = System.nanoTime();
         String phase = "BUILD_REQUEST";
@@ -135,6 +157,7 @@ public class AiServerClient {
     }
 
     public AiReceiptAnalysisResponse callReceiptAnalysis(MultipartFile file, AiReceiptAnalysisOptions options) {
+        requireAi();
         String url = aiServerUrl + "/api/v1/account-book/receipts/analyze";
         String traceId = UUID.randomUUID().toString();
         AiReceiptRuntimeIdentity preflight = callReceiptRuntimeIdentity();
@@ -168,6 +191,7 @@ public class AiServerClient {
     }
 
     public AiReceiptRuntimeIdentity callReceiptRuntimeIdentity() {
+        requireAi();
         try {
             AiReceiptRuntimeIdentity identity =
                     apiClient.getOnce(aiServerUrl + "/api/v1/account-book/receipts/runtime-identity", basicHeader(),

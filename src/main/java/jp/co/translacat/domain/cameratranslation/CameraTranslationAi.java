@@ -1,10 +1,12 @@
 package jp.co.translacat.domain.cameratranslation;
 
+import jp.co.translacat.global.config.AiServiceConnection;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import jp.co.translacat.domain.cameratranslation.CameraTranslationDtos.TranslationRequest;
 import jp.co.translacat.domain.cameratranslation.CameraTranslationDtos.TranslationResult;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.MultipartBodyBuilder;
@@ -25,8 +27,18 @@ class CameraTranslationAi {
     private final String apiKey;
 
     /** AI 서버 호출에는 애플리케이션의 기본 WebClient 전송 설정을 사용한다. */
-    CameraTranslationAi(@Qualifier("webClient") WebClient client, @Value("${ai-server.url}") String aiUrl,
-            @Value("${ai-server.api-key}") String apiKey) {
+    @Autowired
+    CameraTranslationAi(@Qualifier("webClient") WebClient client, Environment environment) {
+        this(client, AiServiceConnection.shared(environment));
+    }
+
+    // 기존 직접 구성과 동일한 주소 정규화 경로를 사용한다.
+    private CameraTranslationAi(WebClient client, AiServiceConnection connection) {
+        this(client, connection.url(), connection.key());
+    }
+
+    // AI 요청에 사용할 공통 접두사를 한 번 계산한다.
+    CameraTranslationAi(WebClient client, String aiUrl, String apiKey) {
         this.client = client;
         this.baseUrl = aiUrl.replaceFirst("/+$", "") + "/api/v1/camera-translation";
         this.apiKey = apiKey;
@@ -34,6 +46,10 @@ class CameraTranslationAi {
 
     /** 표현 요청을 JSON으로 한 번 보내며 요청 기한을 적용한다. 전송 실패는 본문 대신 고정 실패 범주로 돌려준다. */
     TranslationResult translate(TranslationRequest request, Duration timeout) {
+        if (apiKey.isBlank()) {
+            throw new UpstreamFailure(FailureKind.UNAVAILABLE);
+        }
+
         try {
             // 응답 매핑까지 완료해야 하는 전체 호출에 호출자의 남은 시간 한도를 적용한다.
             return client.post()
@@ -52,6 +68,10 @@ class CameraTranslationAi {
 
     /** 비공개 crop 한 장을 보내고 공통 OCR 결과를 받는다. */
     JsonNode recognize(UUID imageId, String language, CameraTranslationInput.Crop crop, Duration timeout) {
+        if (apiKey.isBlank()) {
+            throw new UpstreamFailure(FailureKind.UNAVAILABLE);
+        }
+
         // 사용자 파일명은 전송하지 않으며 고정된 파일 부분에 이미지 한 개만 담는다.
         var multipart = new MultipartBodyBuilder();
         String filename = "image/png".equals(crop.contentType()) ? "crop.png" : "crop.jpg";

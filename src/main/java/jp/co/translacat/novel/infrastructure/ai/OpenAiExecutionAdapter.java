@@ -1,5 +1,8 @@
 package jp.co.translacat.novel.infrastructure.ai;
 
+import jp.co.translacat.global.config.AiServiceConnection;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jp.co.translacat.novel.application.NovelPorts;
@@ -47,28 +50,63 @@ public class OpenAiExecutionAdapter implements NovelPorts.Ai {
     private static final java.util.concurrent.ScheduledExecutorService STREAM_DEADLINES =
             java.util.concurrent.Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().factory());
 
-    public OpenAiExecutionAdapter(ObjectMapper json, @Value("${novel.ai.base-url}") String baseUrl,
-                                  @Value("${novel.ai.api-key}") String apiKey,
-                                  @Value("${novel.ai.model}") String model,
-                                  @Value("${novel.ai.speech-model}") String speechModel,
-                                  @Value("${novel.ai.tier}") String tier) {
+    // 공용 AI나 소설 전용 실행을 끄면 인증 정보를 조회하지 않는다.
+    @Autowired
+    OpenAiExecutionAdapter(ObjectMapper json, Environment environment,
+            @Value("${novel.ai.model}") String model, @Value("${novel.ai.speech-model}") String speechModel,
+            @Value("${novel.ai.tier}") String tier) {
+        this(json, novelConnection(environment), model, speechModel, tier);
+    }
+
+    // 소설 실행용 자격을 공용 키로 대체하지 않는다.
+    private static AiServiceConnection novelConnection(Environment environment) {
+        if (!AiServiceConnection.enabled(environment)
+                || !environment.getProperty("novel.ai.enabled", Boolean.class, true)) {
+            return new AiServiceConnection("", "", false);
+        }
+
+        return new AiServiceConnection(environment.getRequiredProperty("novel.ai.base-url"),
+                environment.getRequiredProperty("novel.ai.api-key"), true);
+    }
+
+    /** 명시된 연결의 주소와 소설 전용 자격을 기동 시 검증한다. */
+    public OpenAiExecutionAdapter(ObjectMapper json, String baseUrl, String apiKey, String model,
+            String speechModel, String tier) {
+        this(json, new AiServiceConnection(baseUrl, apiKey, true), model, speechModel, tier);
+    }
+
+    private OpenAiExecutionAdapter(ObjectMapper json, AiServiceConnection connection,
+            String model, String speechModel, String tier) {
         this.json = json;
         this.strictResponses = json.copy().enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
-        this.baseUri = URI.create(baseUrl);
+        this.model = model;
+        this.speechModel = speechModel;
+        this.tier = tier;
+        this.apiKey = connection.key();
+        if (!connection.enabled()) {
+            this.baseUri = null;
+            return;
+        }
+
+        // 활성 연결에 대해서는 기존 URL과 키 검증을 유지한다.
+        this.baseUri = URI.create(connection.url());
         boolean loopback = List.of("127.0.0.1", "localhost", "[::1]").contains(baseUri.getHost());
         if (!("https".equals(baseUri.getScheme()) || loopback && "http".equals(baseUri.getScheme())) || baseUri.getHost() == null
                 || baseUri.getUserInfo() != null || baseUri.getQuery() != null || baseUri.getFragment() != null
                 || !(baseUri.getPath().isEmpty() || baseUri.getPath().equals("/"))) {
             throw new IllegalArgumentException("NOVEL_AI_URL_INVALID");
         }
-        // 항상 제공하는 소설 실행 경로에는 전용 인증키가 필요하다. 누락 시 기동을 중단한다.
         if (apiKey == null || apiKey.isBlank()) {
             throw new IllegalArgumentException("NOVEL_AI_API_KEY_REQUIRED");
         }
-        this.apiKey = apiKey;
-        this.model = model;
-        this.speechModel = speechModel;
-        this.tier = tier;
+    }
+
+    // 일반 요청과 스트림 모두 전송 직전에 같은 연결 상태를 확인한다.
+    private URI endpoint(String path) {
+        if (baseUri == null) {
+            throw new NovelProblem("NOVEL_DEPENDENCY_UNAVAILABLE", 503);
+        }
+        return baseUri.resolve(path);
     }
 
     @Override public String model() { return model; }
@@ -319,7 +357,7 @@ public class OpenAiExecutionAdapter implements NovelPorts.Ai {
                 List.of(new AiExecutionDtos.Message("user", encode(prepared.data()))), profile.id(),
                 profile.maxOutputTokens(), remainingMillis, 1, prepared.schema(), prepared.schemaName(), true, "NOVEL_EPISODE");
         if (remainingMillis < 1 || remainingMillis > 300_000) throw new NovelProblem("JOB_DEADLINE_EXCEEDED", 504);
-        HttpRequest.Builder builder = HttpRequest.newBuilder(baseUri.resolve("/internal/v1/model/execute-profile-stream"))
+        HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint("/internal/v1/model/execute-profile-stream"))
                 .timeout(Duration.ofMillis(remainingMillis)).header("Content-Type", "application/json")
                 .header("Accept", "text/event-stream").header("X-API-KEY", apiKey)
                 .POST(HttpRequest.BodyPublishers.ofString(encode(command)));
@@ -513,7 +551,7 @@ public class OpenAiExecutionAdapter implements NovelPorts.Ai {
             throw new NovelProblem("JOB_DEADLINE_EXCEEDED", 504);
         }
         try {
-            HttpRequest.Builder builder = HttpRequest.newBuilder(baseUri.resolve(path))
+            HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint(path))
                     .timeout(Duration.ofMillis(remainingMillis)).header("Content-Type", "application/json")
                     .header("X-API-KEY", apiKey).POST(HttpRequest.BodyPublishers.ofString(encode(command)));
             if (traceId != null) builder.header("X-Novel-Trace-Id", traceId);

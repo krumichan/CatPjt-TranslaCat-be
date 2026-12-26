@@ -1,5 +1,8 @@
 package jp.co.translacat.domain.voice.websocket.service;
 
+import jp.co.translacat.global.config.AiServiceConnection;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jp.co.translacat.domain.voice.config.VoicePolicyProperties;
@@ -8,7 +11,6 @@ import jp.co.translacat.domain.voice.support.VoiceErrorCode;
 import jp.co.translacat.domain.voice.support.VoicePolicy;
 import jp.co.translacat.global.exception.BusinessException;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -34,8 +36,19 @@ public class VoiceAiStreamClient {
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
     private final AtomicLong circuitOpenUntil = new AtomicLong();
 
+    // 음성 소켓은 실제 요청에서만 열고 분리된 연결의 주소와 키는 비워 둔다.
+    @Autowired
+    VoiceAiStreamClient(ObjectMapper objectMapper, VoicePolicyProperties policy, Environment environment) {
+        this(objectMapper, policy, AiServiceConnection.shared(environment));
+    }
+
+    private VoiceAiStreamClient(ObjectMapper objectMapper, VoicePolicyProperties policy, AiServiceConnection connection) {
+        this(objectMapper, policy, connection.url(), connection.key());
+    }
+
+    /** 지정한 음성 서비스의 접속 기한과 인증 정보를 보관한다. */
     public VoiceAiStreamClient(ObjectMapper objectMapper, VoicePolicyProperties policy,
-            @Value("${ai-server.url}") String aiServerUrl, @Value("${ai-server.api-key}") String aiServerApiKey) {
+            String aiServerUrl, String aiServerApiKey) {
         this.objectMapper = objectMapper;
         this.policy = policy;
         this.aiServerUrl = aiServerUrl;
@@ -54,6 +67,10 @@ public class VoiceAiStreamClient {
      */
     public CompletableFuture<Connection> connect(
             VoiceStreamContext context, Consumer<String> onText, Consumer<Throwable> onError, Runnable onClosed) {
+        if (aiServerUrl.isBlank() || aiServerApiKey.isBlank()) {
+            return CompletableFuture.failedFuture(
+                    new BusinessException("Voice AI disabled.", VoiceErrorCode.AI_CIRCUIT_OPEN));
+        }
         if (System.currentTimeMillis() < circuitOpenUntil.get()) {
             return CompletableFuture.failedFuture(
                     new BusinessException("Voice AI circuit breaker is open.", VoiceErrorCode.AI_CIRCUIT_OPEN));

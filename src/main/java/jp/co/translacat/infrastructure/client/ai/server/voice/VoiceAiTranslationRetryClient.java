@@ -1,5 +1,8 @@
 package jp.co.translacat.infrastructure.client.ai.server.voice;
 
+import jp.co.translacat.global.config.AiServiceConnection;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import jp.co.translacat.domain.voice.model.VoiceTranslationRetryContext;
 import jp.co.translacat.domain.voice.support.VoiceErrorCode;
@@ -24,14 +27,27 @@ import java.util.concurrent.TimeoutException;
 public class VoiceAiTranslationRetryClient {
     private final WebClient webClient;
 
-    @Value("${ai-server.url}") private String aiServerUrl;
+    private String aiServerUrl;
+    private String aiServerApiKey;
+    private boolean disconnected;
 
-    @Value("${ai-server.api-key}") private String aiServerApiKey;
+    // 연결 해제 시 이전 주소와 자격을 읽지 않고 요청 경계에서 실패하도록 설정한다.
+    @Autowired
+    void configureAi(Environment environment) {
+        var connection = AiServiceConnection.shared(environment);
+        aiServerUrl = connection.url();
+        aiServerApiKey = connection.key();
+        disconnected = !connection.enabled();
+    }
 
     @Value("${translacat.voice.ai-retry-timeout-ms:8000}") private long retryTimeoutMs;
 
     public AiVoiceTranslationRetryResponse retry(
             String sessionId, Long segmentId, VoiceTranslationRetryContext context) {
+        if (disconnected) {
+            throw retryFailed("Voice AI disabled.");
+        }
+
         AiVoiceTranslationRetryRequest request = new AiVoiceTranslationRetryRequest(UUID.randomUUID().toString(),
                 sessionId, segmentId, context.sourceText(), context.sourceLanguage(), context.targetLanguage());
 

@@ -1,9 +1,11 @@
 package jp.co.translacat.domain.imagetranslation;
 
+import jp.co.translacat.global.config.AiServiceConnection;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import jp.co.translacat.infrastructure.client.legacy.ExternalApiClient;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.codec.CodecException;
 import org.springframework.core.io.ByteArrayResource;
@@ -43,8 +45,18 @@ final class ImageTranslationEngine {
     private final String apiKey;
 
     // 共有 HTTP クライアントと既存の内部サービス認証を使う。
-    ImageTranslationEngine(ExternalApiClient client, @Value("${ai-server.url:}") String baseUrl,
-            @Value("${ai-server.api-key:}") String apiKey) {
+    @Autowired
+    ImageTranslationEngine(ExternalApiClient client, Environment environment) {
+        this(client, AiServiceConnection.shared(environment));
+    }
+
+    // 公開経路と削除用の資格には触れず、画像解析の接続だけを渡す。
+    private ImageTranslationEngine(ExternalApiClient client, AiServiceConnection connection) {
+        this(client, connection.url(), connection.key());
+    }
+
+    // 送信先の末尾のスラッシュを正規化する。
+    ImageTranslationEngine(ExternalApiClient client, String baseUrl, String apiKey) {
         this.client = client;
         this.baseUrl = baseUrl.strip().replaceAll("/+$", "");
         this.apiKey = apiKey;

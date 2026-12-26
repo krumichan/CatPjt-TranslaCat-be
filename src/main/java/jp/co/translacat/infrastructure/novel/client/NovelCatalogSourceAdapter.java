@@ -14,7 +14,7 @@ import jp.co.translacat.infrastructure.scraping.kakuyomu.parser.KakuyomuParser;
 import jp.co.translacat.infrastructure.scraping.kakuyomu.KakuyomuUrls;
 import jp.co.translacat.novel.domain.EpisodeKey;
 import org.jsoup.Jsoup;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
@@ -29,7 +29,8 @@ import java.util.concurrent.TimeUnit;
 
 /** 기존 플랫폼 URL 계약으로 원문만 수집한다. 번역/음성/결과 캐시는 NOVEL 책임이다. */
 @Component
-@ConditionalOnProperty(prefix = "novel.gateway", name = "native-enabled", havingValue = "false", matchIfMissing = true)
+// 원격 저장과 별개로 내부 공급자 API가 켜져 있으면 원문 수집기가 필요하다.
+@ConditionalOnExpression("!${novel.gateway.native-enabled:false} or ${novel.gateway.providers.enabled:false}")
 public class NovelCatalogSourceAdapter {
     private final PlatformService platforms;
     private final SyosetuParser parser;

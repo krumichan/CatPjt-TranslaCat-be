@@ -19,3 +19,7 @@ secrets
 **/*runtime.actual.json
 **/*runtime.draft.json
 **/.env*
+
+# The public Core build never supplies the private catalog owner source set.
+catalog-owner.gradle
+src/catalogOwner/

@@ -13,6 +13,121 @@ import java.util.Optional;
 public class AccountDeletionStore {
     private final JdbcTemplate jdbc;
 
+    private NovelSettlement settlement;
+
+    // 설정이 없는 기존 설치는 구 schema 그대로 동작한다.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void installSettlement(NovelSettlement service) {
+        settlement = service;
+    }
+
+    // 계정 잠금·65표 의무와 같은 트랜잭션에서만 새 소유자를 고정한다.
+    void pinNovel(String id, Instant now) {
+        if (settlement == null) return;
+        var steps = remaining(id);
+        if (!steps.contains("NOVEL_REMOTE") || steps.contains("SRC:NOVEL"))
+            throw AccountDeletionRemoteClients.unavailable();
+        addRequiredSteps(id, List.of("SRC:NOVEL", "NOVEL_JOINT"), now);
+        if (jdbc.update("""
+                update account_deletion_operation set novel_acceptance=?,novel_authority=?
+                where operation_id=? and status='PENDING' and novel_acceptance is null
+                """, NovelSettlement.nonce(), settlement.authority(), id) != 1)
+            throw AccountDeletionRemoteClients.unavailable();
+    }
+
+    // 단계 한쪽이나 설정이 사라져도 내장 정리기로 되돌리지 않는다. 호출자는 작업 행을 잠근다.
+    NovelSettlement.Mode novelMode(String id) {
+        var row = jdbc.queryForMap("select * from account_deletion_operation where operation_id=?", id);
+        var steps = jdbc.queryForList("""
+                select step from account_deletion_step where operation_id=?
+                and step in ('SRC:NOVEL','NOVEL_REMOTE','NOVEL_JOINT') for update
+                """, String.class, id);
+        if (row.get("novel_acceptance") == null && row.get("novel_authority") == null
+                && !steps.contains("NOVEL_JOINT") && settlement == null)
+            return NovelSettlement.Mode.EXISTING;
+        if (settlement == null || !settlement.authority().equals(row.get("novel_authority"))
+                || !(row.get("novel_acceptance") instanceof String pin) || !pin.matches("[0-9a-f]{64}")
+                || steps.size() != 3 || !steps.containsAll(NovelSettlement.STEPS))
+            return NovelSettlement.Mode.HOLD;
+        return NovelSettlement.Mode.JOINT;
+    }
+
+    // 두 의무와 최종 확인을 한 임대로 선점한다. 만료된 시도만 새 challenge로 이어간다.
+    NovelSettlement.Claim claimNovel(Operation op, Instant now) {
+        var id = op.operationId();
+        if (!"PENDING".equals(op.status()) || novelMode(id) != NovelSettlement.Mode.JOINT) return null;
+        var row = jdbc.queryForMap("select * from account_deletion_operation where operation_id=?", id);
+        if (!pendingNovelAccount(op.userId())) return null;
+        long previous = ((Number) row.get("novel_lease")).longValue();
+        String lease = java.util.UUID.randomUUID().toString();
+        String nonce = NovelSettlement.nonce();
+        Instant deadline = now.plusSeconds(90);
+        if (jdbc.queryForObject("""
+                select count(*) from account_deletion_step where operation_id=? and step='NOVEL_JOINT'
+                and status in ('PENDING','RUNNING') and next_attempt_at<=?
+                """, Integer.class, id, ts(now)) != 1) return null;
+        int changed = jdbc.update("""
+                update account_deletion_step set lease_id=?,status='RUNNING',attempts=attempts+1,next_attempt_at=?
+                where operation_id=? and step in ('SRC:NOVEL','NOVEL_REMOTE','NOVEL_JOINT')
+                and attempts=? and ((status in ('PENDING','RUNNING') and next_attempt_at<=?)
+                    or (step<>'NOVEL_JOINT' and status='COMPLETED'))
+                """, lease, ts(deadline), id, previous, ts(now));
+        if (changed == 0) return null;
+        if (changed != 3 || jdbc.update("""
+                update account_deletion_operation set novel_lease=novel_lease+1,novel_nonce=?
+                where operation_id=? and user_id=? and status='PENDING' and novel_lease=?
+                """, nonce, id, op.userId(), previous) != 1)
+            throw AccountDeletionRemoteClients.unavailable();
+        return new NovelSettlement.Claim(op.userId(), id, (String) row.get("novel_acceptance"),
+                previous + 1, lease, nonce, deadline.toEpochMilli());
+    }
+
+    // 사용자 차단이 복원·동시 변경으로 풀렸으면 원격 요청과 완료 모두 보류한다.
+    private boolean pendingNovelAccount(long actor) {
+        return jdbc.queryForList("select account_state from `user` where id=? for update", String.class, actor)
+                .equals(List.of("DELETION_PENDING"));
+    }
+
+    // 외부 호출은 임대 커밋 이후에만 시작한다.
+    NovelSettlement.Proof inspectNovel(NovelSettlement.Claim claim) {
+        return settlement.inspect(claim);
+    }
+
+    // 작업 잠금 후 최신 임대와 challenge를 한 번만 소비한다. 구 영수증으로 마지막 확인을 대신하지 않는다.
+    boolean finishNovel(NovelSettlement.Proof proof, boolean last, Instant now) {
+        if (proof == null || now.toEpochMilli() >= proof.until()) return false;
+        var c = proof.claim();
+        String id = c.operation();
+        var current = operation(id, true).orElseThrow();
+        if (!"PENDING".equals(current.status()) || current.userId() != c.actor()
+                || novelMode(id) != NovelSettlement.Mode.JOINT || !pendingNovelAccount(c.actor())) return false;
+        int count = jdbc.queryForObject("""
+                select count(*) from account_deletion_step where operation_id=? and attempts=? and
+                ((step='NOVEL_JOINT' and status='RUNNING' and lease_id=? and next_attempt_at>?)
+                or (step in ('SRC:NOVEL','NOVEL_REMOTE') and status=?
+                and ((lease_id=? and next_attempt_at>?) or (lease_id is null and status='COMPLETED'))))
+                """, Integer.class, id, c.lease(), c.token(), ts(now), last ? "COMPLETED" : "RUNNING",
+                c.token(), ts(now));
+        if (count != 3 || now.toEpochMilli() >= proof.until()) return false;
+
+        // 첫 소비는 두 단계, 마지막 소비는 남은 모든 의무의 완료와 한 트랜잭션이다.
+        int applied = jdbc.update("""
+                update account_deletion_operation set novel_nonce=null,novel_evidence=?,novel_manifest=?
+                where operation_id=? and novel_acceptance=? and novel_lease=?
+                and ((novel_manifest is null and novel_evidence is null) or novel_manifest=?) and
+                """ + (last ? " (novel_nonce is null and novel_evidence=?)" : " novel_nonce=?"),
+                last ? DeletionTokens.hash(proof.digest()) : proof.digest(), proof.manifest(),
+                id, c.acceptance(), c.lease(), proof.manifest(), last ? proof.digest() : c.challenge());
+        if (applied != 1) return false;
+        int done = jdbc.update("""
+                update account_deletion_step set status='COMPLETED',lease_id=null
+                where operation_id=? and lease_id=? and status='RUNNING' and
+                """ + (last ? " step='NOVEL_JOINT'" : " step in ('SRC:NOVEL','NOVEL_REMOTE')"), id, c.token());
+        if (done != (last ? 1 : 2) || Instant.now().toEpochMilli() >= proof.until())
+            throw AccountDeletionRemoteClients.unavailable();
+        return true;
+    }
+
     public AccountDeletionStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }

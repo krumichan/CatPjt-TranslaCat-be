@@ -2,6 +2,7 @@ package jp.co.translacat.domain.accountbook.lifecycle;
 
 import jp.co.translacat.domain.user.deletion.AccountDeletionDomainCleanup;
 import jp.co.translacat.domain.user.deletion.AccountDeletionStore;
+import jp.co.translacat.domain.user.deletion.CoreBookArchiveOwnership;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,7 +17,8 @@ import java.util.Set;
 
 /** 기존 장부의 소유권과 멤버십을 정리한다. 원격 장부의 탈퇴 응답과 별도로 완료를 기록한다. */
 @Component
-@ConditionalOnExpression("${translacat.embedded.accountbook-enabled:true} or ${translacat.embedded.accountbook-cleanup-enabled:true}")
+@ConditionalOnExpression("(${translacat.embedded.accountbook-enabled:true} or "
+        + "${translacat.embedded.accountbook-cleanup-enabled:true}) and !${translacat.archive.accountbook-legacy.enabled:false}")
 public class LegacyAccountBookCleanup implements AccountDeletionDomainCleanup {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
@@ -34,10 +36,9 @@ public class LegacyAccountBookCleanup implements AccountDeletionDomainCleanup {
 
     @Override
     public void requireReady() {
-        // 기존 장부를 설치한 경우에만 필수 소유자 열을 검사한다.
-        if (tables().contains("account_book")) {
-            jdbc.queryForList("select id, user_id from account_book where 1=0");
-        }
+        // 원본 DDL과 소유자 원장이 일치할 때만 구 정리기에서 신규 접수를 허용한다.
+        CoreBookArchiveOwnership.requireLegacy(jdbc);
+        jdbc.queryForList("select id, user_id from account_book where 1=0");
     }
 
     @Override
@@ -51,6 +52,8 @@ public class LegacyAccountBookCleanup implements AccountDeletionDomainCleanup {
                 return "COMPLETED".equals(state);
             }
 
+            // 확인과 삭제를 같은 트랜잭션에 넣어 원표 부재를 완료로 잘못 기록하지 않는다.
+            CoreBookArchiveOwnership.requireLegacy(jdbc);
             cleanAccountBooks(operation.userId(), tables());
             return true;
         }));

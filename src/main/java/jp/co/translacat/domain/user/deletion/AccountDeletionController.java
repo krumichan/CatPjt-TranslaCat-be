@@ -4,11 +4,15 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
+import jp.co.translacat.domain.user.auth.AuthException;
 import jp.co.translacat.global.security.JWTService;
 import jp.co.translacat.global.security.UserPrincipal;
 import jp.co.translacat.global.utils.ResponseUtil;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -49,6 +53,21 @@ public class AccountDeletionController {
         var actor = actor(principal, request);
         var body = read(request, Google.class);
         return ok(reauthentication.completeGoogle(actor.userId(), actor.sid(), body.intentToken(), body.idToken()));
+    }
+
+    /**
+     * 현재 관리자 세션의 읽기 전용 탈퇴 사전 검사다.
+     * 정상은 빈 204, 준비 실패는 원장·방향 키 내용을 노출하지 않는 오류를 반환한다.
+     */
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping("/api/v1/admin/account-deletion/readiness")
+    public ResponseEntity<Void> readiness(@AuthenticationPrincipal UserPrincipal principal, HttpServletRequest request) {
+        try {
+            deletion.requireAdmissionReady(actor(principal, request).userId());
+            return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+        } catch (AuthException unavailable) {
+            return ResponseEntity.status(unavailable.getStatus()).cacheControl(CacheControl.noStore()).build();
+        }
     }
 
     @PostMapping(value = "/api/v1/users/me/deletion-requests", consumes = "application/json")

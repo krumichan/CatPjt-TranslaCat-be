@@ -72,6 +72,24 @@ class AccountDeletionPersonalDataTest {
                 List.of(novel, voice, new LegacyAccountBookCleanup(jdbc, manager)), manager);
     }
 
+    // 전용 소설이 활성화되어도 Core가 보유한 계정 열람 이력만 지운다.
+    @Test
+    void retiredNovelStillErasesOnlyTheDeletedUsersReadingHistory() {
+        // 준비
+        org.springframework.test.util.ReflectionTestUtils.setField(cleanup, "legacyNovelRetired", true);
+        jdbc.execute("create table recent_view(id bigint primary key, user_id bigint)");
+        jdbc.update("insert into recent_view values(10,1),(20,2)");
+        jdbc.update("insert into account_deletion_step values(?,'SRC:VOICE','COMPLETED')", operation);
+
+        // 실행
+        assertThat(cleanup.clean(context())).isTrue();
+        assertThat(cleanup.clean(context())).isTrue();
+
+        // 검증
+        assertThat(jdbc.queryForList("select user_id from recent_view", Long.class)).containsExactly(2L);
+        verify(novel, never()).clean(any());
+    }
+
     // 같은 이름을 가진 실제 로컬 소유자만 해당 영속 단계를 완료할 수 있다.
     @Test
     void cleanupIsRoutedToTheOriginalOwnerOnly() {

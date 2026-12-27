@@ -146,12 +146,17 @@ class WordbookStore {
 
     /** 두 테이블 모두 설치된 경우에만 정리할 수 있다. 미설치와 부분 적용을 구분한다. */
     boolean hasCleanupSchema() {
-        boolean requests = existsForCleanup("SELECT owner_id FROM wordbook_create_request WHERE 1=0");
-        boolean entries = existsForCleanup("SELECT owner_id FROM wordbook_entry WHERE 1=0");
-        if (requests != entries) {
-            throw new IllegalStateException("Wordbook cleanup schema is incomplete");
+        // 두 조회 사이에 하나의 RENAME TABLE로 양쪽이 이동할 수 있다. 불일치할 때만 한 번 더 대조한다.
+        for (int attempt = 0; attempt < 2; attempt++) {
+            boolean requests = existsForCleanup("SELECT owner_id FROM wordbook_create_request WHERE 1=0");
+            boolean entries = existsForCleanup("SELECT owner_id FROM wordbook_entry WHERE 1=0");
+            if (requests == entries) {
+                return entries;
+            }
         }
-        return entries;
+
+        // 실제 부분 설치나 반복되는 변경은 정리 완료로 간주하지 않는다.
+        throw new IllegalStateException("Wordbook cleanup schema is incomplete");
     }
 
     // 없는 테이블의 SQLState만 미설치로 인정한다. 잘못된 열이나 접근 거부는 그대로 전달한다.

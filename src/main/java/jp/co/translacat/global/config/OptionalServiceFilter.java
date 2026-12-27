@@ -11,12 +11,14 @@ public final class OptionalServiceFilter implements TypeFilter, EnvironmentAware
     private static final String CAPTURE = "jp.co.translacat.domain.cameratranslation.";
     private static final String WORDBOOK = "jp.co.translacat.domain.wordbook.";
     private CoreServiceModes modes;
+    private CoreServiceModes.Mode accountbook;
     private CoreServiceModes.Mode capture;
     private CoreServiceModes.Mode wordbook;
 
     @Override
     public void setEnvironment(Environment environment) {
         modes = CoreServiceModes.from(environment);
+        accountbook = embeddedMode(environment, "accountbook");
         capture = embeddedMode(environment, "capture");
         wordbook = embeddedMode(environment, "wordbook");
     }
@@ -35,7 +37,12 @@ public final class OptionalServiceFilter implements TypeFilter, EnvironmentAware
     @Override
     public boolean match(MetadataReader reader, MetadataReaderFactory factory) {
         String type = reader.getClassMetadata().getClassName();
-        // 내장 쓰기를 끄면 정리기와 해당 저장소만 남긴다. 신규 서비스가 추가돼도 자동 실행하지 않는다.
+        // 내장 기능을 끄면 탈퇴 정리에 필요한 컴포넌트만 남긴다.
+        if (accountbook != CoreServiceModes.Mode.ACTIVE && ExternalAccountbookPersistence.owns(type)) {
+            return accountbook == CoreServiceModes.Mode.ABSENT
+                    || !type.equals("jp.co.translacat.domain.accountbook.lifecycle.LegacyAccountBookCleanup");
+        }
+
         if (capture != CoreServiceModes.Mode.ACTIVE && type.startsWith(CAPTURE)) {
             return capture == CoreServiceModes.Mode.ABSENT
                     || !(type.equals(CAPTURE + "CameraOcrCleanup") || type.equals(CAPTURE + "CameraOcrStore"));

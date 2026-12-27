@@ -146,9 +146,8 @@ public class AccountDeletionPersonalData {
                     user, user);
             execute("friend", "delete from friend where user_low_id=? or user_high_id=?", user, user);
             execute("user_block", "delete from user_block where blocker_user_id=? or blocked_user_id=?", user, user);
-            if (!legacyNovelRetired) {
-                execute("recent_view", "delete from recent_view where user_id=?", user);
-            }
+            // 원격 소설도 게이트웨이가 계정의 열람 이력을 기록한다. 구 소설 정리기의 등록과 별개다.
+            execute("recent_view", "delete from recent_view where user_id=?", user);
             execute("board_post_view", "delete from board_post_view where viewer_id=?", user);
             execute("board_post_vote", "delete from board_post_vote where voter_id=?", user);
             cleanSupport(user);

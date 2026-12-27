@@ -34,6 +34,31 @@ class EmbeddedOwnershipTest {
                 .collect(Collectors.toSet());
     }
 
+    // 기존 데이터 정리 시 JDBC 정리기만 남기고 다른 도메인 엔티티와 계정 위임은 건드리지 않는다.
+    @Test
+    void externalBookPersistenceExcludesOnlyTheEmbeddedModule() {
+        // 준비
+        var filter = new ExternalAccountbookPersistence().coreManagedClasses();
+        var settings = new MockEnvironment().withProperty("translacat.embedded.accountbook-enabled", "false");
+        var factory = new DefaultListableBeanFactory();
+        factory.setBeanExpressionResolver(new StandardBeanExpressionResolver());
+        var scanner = new ClassPathBeanDefinitionScanner(factory, true, settings);
+        var exclusions = new OptionalServiceFilter();
+        exclusions.setEnvironment(settings);
+        scanner.addExcludeFilter(exclusions);
+
+        // 실행
+        var components = scanner.findCandidateComponents("jp.co.translacat.domain.accountbook").stream()
+                .map(bean -> bean.getBeanClassName()).toList();
+
+        // 검증
+        assertThat(components).containsExactly("jp.co.translacat.domain.accountbook.lifecycle.LegacyAccountBookCleanup");
+        assertThat(filter.matches("jp.co.translacat.domain.accountbook.accountbook.entity.AccountBook")).isFalse();
+        assertThat(filter.matches("jp.co.translacat.domain.currency.entity.Currency")).isFalse();
+        assertThat(filter.matches("jp.co.translacat.domain.user.entity.User")).isTrue();
+        assertThat(filter.matches("jp.co.translacat.infrastructure.featureauth.AccountbookNotificationDelivery")).isTrue();
+    }
+
     // 설정이 없는 기존 배포와 가계부만 떼어 낸 배포를 비교한다.
     @Test
     void accountbookAndCurrencyStopTogetherWithoutStoppingOtherServices() {

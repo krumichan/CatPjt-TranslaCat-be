@@ -400,7 +400,7 @@ class AccountDeletionPersistenceTest {
             excludeFilters =
                     @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = RecentViewRepository.class))
     @Import({AccountDeletionStore.class, AccountDeletionService.class, AccountDeletionReauthentication.class,
-            AccountDeletionWorker.class})
+            AccountDeletionWorker.class, AuditArchiveLifecycle.class})
     static class Config {
         @Bean
         DataSource dataSource() {

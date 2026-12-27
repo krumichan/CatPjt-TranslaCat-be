@@ -20,6 +20,7 @@ public class AccountDeletionService {
     private final AccountDeletionProperties properties;
     private final AccountDeletionRemoteClients remote;
     private final AccountDeletionPersonalData personalData;
+    private final AuditArchiveLifecycle auditArchives;
     private final JdbcTemplate jdbc;
     private final EntityManager entities;
     private final TransactionTemplate tx;
@@ -28,17 +29,26 @@ public class AccountDeletionService {
     public AccountDeletionService(AccountDeletionStore store, AccountDeletionReauthentication reauthentication,
             AccountDeletionProperties properties, AccountDeletionRemoteClients remote,
             AccountDeletionPersonalData personalData, JdbcTemplate jdbc, EntityManager entities,
-            PlatformTransactionManager transactions) {
+            PlatformTransactionManager transactions, AuditArchiveLifecycle auditArchives) {
         this.store = store;
         this.reauthentication = reauthentication;
         this.properties = properties;
         this.remote = remote;
         this.personalData = personalData;
+        this.auditArchives = auditArchives;
         this.jdbc = jdbc;
         this.entities = entities;
         this.tx = new TransactionTemplate(transactions);
     }
 
+    /**
+     * 인증된 세션의 탈퇴를 접수하고, 같은 트랜잭션에서 이후 완료에 필요한 단계와 세대를 기록한다.
+     * @param userId Core가 인증한 사용자 ID
+     * @param sid 재인증 증명에 묶인 세션 ID
+     * @param request 작업 UUID, 영수증·재인증 증명과 계정 확인 정보
+     * @return 영속 원장에 접수된 상태
+     * @throws AuthException 요청을 검증할 수 없거나 필수 정리 경로가 준비되지 않은 경우
+     */
     public Status request(long userId, String sid, Request request) {
         requireEnabled();
         if (request == null || !"DELETE_ACCOUNT".equals(request.confirmation()))
@@ -52,6 +62,7 @@ public class AccountDeletionService {
         // 미배포/장애 downstream에서는 첫 계정 상태 변경 전에 중단한다. 호출 중에는 DB 잠금이 없다.
         remote.requireReady(userId);
         try {
+            auditArchives.requireReady();
             personalData.requireReady();
         } catch (RuntimeException unavailable) {
             throw new AuthException(HttpStatus.SERVICE_UNAVAILABLE, "ACCOUNT_DELETION_SERVICES_UNAVAILABLE",
@@ -80,6 +91,7 @@ public class AccountDeletionService {
                     remote.absentServices());
             store.addRequiredSteps(request.operationId(), remote.requiredFeatureSteps(), now);
             store.addRequiredSteps(request.operationId(), personalData.ownerSteps(), now);
+            auditArchives.register(request.operationId(), now);
             store.consume(proof, now);
             personalData.captureProfileObjects(request.operationId(), userId);
             // 삭제할 객체 식별자를 먼저 확보한 후 계정을 차단한다. 그다음 모든 기기·세션과 프로필을 같은 트랜잭션에서 정리한다.

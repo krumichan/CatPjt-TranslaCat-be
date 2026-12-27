@@ -15,16 +15,18 @@ public class AccountDeletionWorker {
     private final AccountDeletionStore store;
     private final AccountDeletionRemoteClients remote;
     private final AccountDeletionPersonalData personal;
+    private final AuditArchiveLifecycle auditArchives;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
 
     public AccountDeletionWorker(AccountDeletionProperties properties, AccountDeletionStore store,
             AccountDeletionRemoteClients remote, AccountDeletionPersonalData personal, JdbcTemplate jdbc,
-            PlatformTransactionManager manager) {
+            PlatformTransactionManager manager, AuditArchiveLifecycle auditArchives) {
         this.properties = properties;
         this.store = store;
         this.remote = remote;
         this.personal = personal;
+        this.auditArchives = auditArchives;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(manager);
     }
@@ -51,6 +53,10 @@ public class AccountDeletionWorker {
         var operation = tx.execute(status -> {
             var current = store.operation(id, true).orElse(null);
             if (current != null && "PENDING".equals(current.status())) {
+                // 활성 세대인데 접수 기록이 끊겼으면 다른 정리부터 재개하지 않는다.
+                if (!auditArchives.canProcess(id)) {
+                    return null;
+                }
                 store.pinLegacyOwners(id, personal.ownerSteps(), Instant.now());
             }
             return current;
@@ -71,6 +77,8 @@ public class AccountDeletionWorker {
                             remote.delete(step, operation);
                     case "BE_DATA" -> personal.clean(operation);
                     case "BE_OBJECTS" -> personal.cleanObjects(operation.operationId());
+                    case "SRC:ARCHIVE_CHATAUDIT", "SRC:ARCHIVE_LLAUDIT" ->
+                            auditArchives.clean(step, operation, lease);
                     default -> step.startsWith("SRC:") && personal.cleanOwner(step, operation);
                 };
             } catch (RuntimeException ignored) {
@@ -81,7 +89,8 @@ public class AccountDeletionWorker {
         }
         tx.executeWithoutResult(status -> {
             store.operation(id, true).ifPresent(current -> {
-                if (store.remaining(id).isEmpty()) {
+                // 위임 작업의 단계가 사라졌으면 일반 단계가 다 끝나도 영수증을 완료하지 않는다.
+                if (store.remaining(id).isEmpty() && auditArchives.canComplete(id)) {
                     jdbc.update(
                             "update `user` set account_state='DELETED' where id=? and account_state='DELETION_PENDING'",
                             current.userId());

@@ -43,6 +43,10 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @SpringJUnitConfig(AccountDeletionPersistenceTest.Config.class)
+@org.springframework.test.context.TestPropertySource(properties = {
+        "translacat.embedded.accountbook-enabled=false", "translacat.embedded.accountbook-cleanup-enabled=false",
+        "translacat.archive.accountbook-legacy.enabled=false"
+})
 class AccountDeletionPersistenceTest {
     @Autowired UserRepository users;
     @Autowired AuthSessionRepository sessions;
@@ -400,7 +404,8 @@ class AccountDeletionPersistenceTest {
             excludeFilters =
                     @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = RecentViewRepository.class))
     @Import({AccountDeletionStore.class, AccountDeletionService.class, AccountDeletionReauthentication.class,
-            AccountDeletionWorker.class, AuditArchiveLifecycle.class})
+            AccountDeletionWorker.class, AuditArchiveLifecycle.class, CoreBookArchiveOwnership.class,
+            RegisteredDeletionFinalization.class})
     static class Config {
         @Bean
         DataSource dataSource() {

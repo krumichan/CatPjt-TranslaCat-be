@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
@@ -33,9 +34,9 @@ class AccountDeletionPersonalDataTest {
     void prepare() {
         // 준비: 기존 사용자/공유 가계부/개인 객체를 표현하는 격리 DB이며 외부 저장소는 fake다.
         var source = new DriverManagerDataSource("jdbc:h2:mem:deletion-personal-" + UUID.randomUUID()
-                        + ";MODE=MySQL;NON_KEYWORDS=USER;DB_CLOSE_DELAY=-1",
+                        + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=USER;DB_CLOSE_DELAY=-1",
                 "sa", "");
-        jdbc = new JdbcTemplate(source);
+        jdbc = new H2BookJdbcTemplate(source);
         jdbc.execute("create table `user`(id bigint primary key,account_state varchar(24))");
         jdbc.execute("create table account_book(id bigint primary key,user_id bigint references `user`(id))");
         jdbc.execute(
@@ -44,6 +45,7 @@ class AccountDeletionPersonalDataTest {
                 "create table account_book_transactions(id bigint primary key,account_book_id bigint references account_book(id),memo varchar(100))");
         jdbc.execute(
                 "create table account_book_monthly_goals(id bigint primary key,account_book_id bigint references account_book(id))");
+        seedLegacyOwnership();
         jdbc.execute(
                 "create table account_deletion_object(operation_id varchar(36),object_hash varchar(64),object_key varchar(500),completed boolean,primary key(operation_id,object_hash))");
         jdbc.execute(
@@ -70,6 +72,53 @@ class AccountDeletionPersonalDataTest {
         var manager = new DataSourceTransactionManager(source);
         cleanup = new AccountDeletionPersonalData(jdbc, beans.getBeanProvider(ImageStoragePort.class),
                 List.of(novel, voice, new LegacyAccountBookCleanup(jdbc, manager)), manager);
+    }
+
+    // 실제 구 장부 소유권을 확인하는 테스트에 필요한 원장과 비어 있는 나머지 업무 표를 준비한다.
+    private void seedLegacyOwnership() {
+        jdbc.execute("create table core_book_bridge_binding(singleton int primary key,mode varchar(16),generation varchar(64))");
+        jdbc.update("insert into core_book_bridge_binding values(1,'LEGACY',null)");
+        for (String table : List.of("account_book_spending_analysis", "currency", "exchange_rate",
+                "receipt_keyword", "receipt_ocr_setting")) {
+            jdbc.execute("create table " + table + "(id bigint primary key)");
+        }
+        for (String table : List.of("account_book_category", "account_book_fixed_cost")) {
+            jdbc.execute("create table " + table + "(id bigint primary key,account_book_id bigint)");
+        }
+        jdbc.execute("""
+                create table account_book_invitation(
+                    id bigint primary key,account_book_id bigint,inviter_user_id bigint,invitee_user_id bigint)
+                """);
+        jdbc.execute("create table receipt_batch_registration(id bigint primary key,account_book_id bigint,user_id bigint)");
+        jdbc.execute("""
+                create table account_book_spending_analysis_job(
+                    id bigint primary key,requested_by bigint,status varchar(24),request_json text)
+                """);
+    }
+
+    /** H2 단위 시험에서 같은 원장 행을 잠그고 같은 스키마의 14표를 검사한다. */
+    private static final class H2BookJdbcTemplate extends JdbcTemplate {
+        private H2BookJdbcTemplate(DriverManagerDataSource source) {
+            super(source);
+        }
+
+        @Override
+        public <T> T queryForObject(String sql, RowMapper<T> mapper) {
+            // H2는 쓰기 잠금으로만 같은 행을 보호할 수 있다. 이 어댑터는 테스트 연결에서만 쓴다.
+            if (sql.strip().equals("select mode,generation from core_book_bridge_binding where singleton=1 for share")) {
+                return super.queryForObject(sql.replace(" for share", " for update"), mapper);
+            }
+            return super.queryForObject(sql, mapper);
+        }
+
+        @Override
+        public <T> T queryForObject(String sql, Class<T> resultType) {
+            // 현재 스키마 이름을 사용하는 H2 메타데이터로 동일한 물리 표 조건을 확인한다.
+            if (sql.startsWith("select count(*) from information_schema.tables where table_schema=database() and table_name in (")) {
+                return super.queryForObject(sql.replace("table_schema=database()", "table_schema=current_schema"), resultType);
+            }
+            return super.queryForObject(sql, resultType);
+        }
     }
 
     // 전용 소설이 활성화되어도 Core가 보유한 계정 열람 이력만 지운다.

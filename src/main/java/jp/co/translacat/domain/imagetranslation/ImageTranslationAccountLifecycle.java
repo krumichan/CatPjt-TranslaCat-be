@@ -4,6 +4,12 @@ import jp.co.translacat.domain.user.deletion.AccountDataLifecycleAccess;
 import jp.co.translacat.domain.user.deletion.AccountDeletionDomainCleanup;
 import jp.co.translacat.domain.user.deletion.AccountDeletionStore;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Condition;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.context.annotation.Conditional;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -16,8 +22,32 @@ import static jp.co.translacat.domain.imagetranslation.ImageTranslationTypes.Job
 
 /** アカウント削除に参加し、画像翻訳の実行・保存を閉じてから所有データを消去する。 */
 @Component
+@Conditional(ImageTranslationAccountLifecycle.LocalCleanup.class)
 @ConditionalOnProperty(prefix = "translacat.image-translation", name = "asset-secret")
 final class ImageTranslationAccountLifecycle implements AccountDeletionDomainCleanup {
+    /** 移管時は同じ削除ステップを遠隔側だけに渡す。旧資格の有無より先に実行設定の競合を拒否する。 */
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    static final class LocalCleanup implements Condition {
+        /** 未指定と false では従来の asset-secret 条件に従い、曖昧な設定で削除担当を失わない。 */
+        @Override
+        public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            var environment = context.getEnvironment();
+            String archive = environment.getProperty("translacat.archive.image.enabled", "false");
+            if ("false".equalsIgnoreCase(archive)) {
+                return true;
+            }
+            if (!"true".equalsIgnoreCase(archive)) {
+                throw new IllegalStateException("translacat.archive.image.enabled must be true or false");
+            }
+
+            // 移管後の旧テーブルや保管対象に、新たな書き込みを開始させない。
+            if ("true".equalsIgnoreCase(environment.getProperty("translacat.image-translation.enabled"))) {
+                throw new IllegalStateException("Image archive conflicts with legacy image execution");
+            }
+            return false;
+        }
+    }
+
     private final ImageTranslationStore store;
     private final ImageTranslationAssets assets;
     private final AccountDataLifecycleAccess accounts;

@@ -154,24 +154,35 @@ class FeatureAccountDeletion {
         return "DELETED".equals(body(response, 200).path("status").textValue());
     }
 
-    // 웹툰의 POST는 접수만 알린다. 같은 작업의 상태 GET에서 사용자 ID와 완료 필드를 대조한다.
+    // 이미 완료한 웹툰 작업은 쓰기 경로가 일시적으로 닫혀 있어도 상태 조회로 확인한다.
     private boolean deleteWebtoon(AccountDeletionStore.Operation operation) throws IOException {
         if (properties.webtoon() == null) {
             return false;
         }
 
         String path = "/internal/v1/webtoon/accounts/" + operation.userId() + "/delete";
+        String statusPath = path + "?operationId=" + operation.operationId();
+        var current = send(properties.webtoon(), statusPath, "GET", "X-Webtoon-Lifecycle-Key", null);
+        if (current.statusCode() != 404 && webtoonCompleted(body(current, 200).path("body"), operation)) {
+            return true;
+        }
+
+        // 최초 요청 또는 미완료 작업의 POST는 기존 요청 키로 재전송하고, 완료는 별도 GET으로만 판단한다.
         Map<String, String> payload = Map.of("operationId", operation.operationId(),
                 "requestedAtUtc", operation.requestedAtUtc().toString());
         JsonNode receipt = body(send(properties.webtoon(), path, "POST",
                 "X-Webtoon-Lifecycle-Key", payload), 202).path("body");
         requireMatchingWebtoonAck(receipt, operation);
 
-        JsonNode result = body(send(properties.webtoon(), path + "?operationId=" + operation.operationId(),
-                "GET", "X-Webtoon-Lifecycle-Key", null), 200).path("body");
-        requireMatchingWebtoonAck(result, operation);
-        return "COMPLETED".equals(result.path("status").textValue())
-                && result.path("complete").isBoolean() && result.path("complete").booleanValue();
+        var confirmed = send(properties.webtoon(), statusPath, "GET", "X-Webtoon-Lifecycle-Key", null);
+        return webtoonCompleted(body(confirmed, 200).path("body"), operation);
+    }
+
+    // 계정과 작업 ID가 같은 상태 응답에서 명시적으로 완료를 확인한다.
+    private boolean webtoonCompleted(JsonNode body, AccountDeletionStore.Operation operation) {
+        requireMatchingWebtoonAck(body, operation);
+        return "COMPLETED".equals(body.path("status").textValue())
+                && body.path("complete").isBoolean() && body.path("complete").booleanValue();
     }
 
     // 다른 사용자나 요청의 응답은 완료 근거가 될 수 없다.

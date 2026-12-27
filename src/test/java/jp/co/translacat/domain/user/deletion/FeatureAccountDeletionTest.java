@@ -74,6 +74,65 @@ class FeatureAccountDeletionTest {
         }
     }
 
+    /** 쓰기 경로 장애가 이미 기록한 같은 웹툰 작업의 완료 확인을 막지 않는지 검사한다. */
+    @Test
+    void verifiesCompletedWebtoonWithoutResubmittingToOfflineWriter() throws IOException {
+        // 준비: 접수 전 404, 접수 후 PENDING, 쓰기 장애 중 완료 응답을 같은 인증 경로에서 재현한다.
+        String path = "/internal/v1/webtoon/accounts/42/delete";
+        String pending = """
+                {"body":{"ownerId":"42","operationId":"%s","complete":false,"status":"PENDING"}}
+                """.formatted(OPERATION_ID);
+        String done = pending.replace("false", "true").replace("PENDING", "COMPLETED");
+        var currentState = new AtomicReference<String>();
+        var writerOnline = new AtomicBoolean(true);
+        var submissions = new AtomicInteger();
+        var received = new AtomicReference<String>();
+        HttpServer stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        stub.createContext(path, request -> {
+            if (!KEY.equals(request.getRequestHeaders().getFirst("X-Webtoon-Lifecycle-Key"))) {
+                respond(request, 403, "{}");
+            } else if ("POST".equals(request.getRequestMethod())) {
+                submissions.incrementAndGet();
+                if (!writerOnline.get()) {
+                    respond(request, 503, "{}");
+                    return;
+                }
+                received.set(new String(request.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                currentState.compareAndSet(null, pending);
+                respond(request, 202, pending);
+            } else if ("GET".equals(request.getRequestMethod())
+                    && ("operationId=" + OPERATION_ID).equals(request.getRequestURI().getRawQuery())) {
+                String reply = currentState.get();
+                respond(request, reply == null ? 404 : 200, reply == null ? "{}" : reply);
+            } else {
+                respond(request, 400, "{}");
+            }
+        });
+        stub.start();
+
+        var endpoint = new FeatureAccountDeletionProperties.Endpoint(
+                URI.create("http://127.0.0.1:" + stub.getAddress().getPort()), KEY);
+        var client = new FeatureAccountDeletion(new FeatureAccountDeletionProperties(null, null, endpoint, null));
+        try {
+            // 실행과 검증: 새 요청은 접수만 한다. 응답 유실 뒤 쓰기가 중단되어도 확인된 완료는 읽는다.
+            assertThat(client.complete("WEBTOON", OPERATION)).isFalse();
+            assertThat(received.get()).contains(OPERATION_ID, OPERATION.requestedAtUtc().toString());
+            assertThat(submissions.get()).isOne();
+            currentState.set(done);
+            writerOnline.set(false);
+
+            assertThat(client.complete("WEBTOON", OPERATION)).isTrue();
+            assertThat(submissions.get()).isOne();
+
+            // 완료 표식이 있더라도 다른 작업 ID인 응답은 종료 근거가 될 수 없다.
+            currentState.set(done.replace(OPERATION_ID, "6960c0bf-0078-4ef0-a5ca-53c96755056b"));
+            assertThatThrownBy(() -> client.complete("WEBTOON", OPERATION)).isInstanceOf(AuthException.class);
+            assertThat(submissions.get()).isOne();
+        } finally {
+            stub.stop(0);
+        }
+    }
+
     /** Core는 가계부의 별도 상태 GET에서 동일 계정과 작업의 완료를 확인해야 삭제 단계를 끝낸다. */
     @Test
     void verifiesTheLedgerDurableStatusAcrossRetries() throws IOException {

@@ -1,0 +1,46 @@
+// 분리 Core에는 원래 컨트롤러와 승인된 패치, 대체한 영속성 경계만 조립한다.
+sourceSets {
+    catalogCore {
+        java.setSrcDirs(['src/catalogCore/java'])
+        compileClasspath = sourceSets.main.output + sourceSets.main.compileClasspath
+        annotationProcessorPath = configurations.annotationProcessor
+    }
+}
+tasks.named('compileCatalogCoreJava') {
+    dependsOn classes
+    options.compilerArgs += ['-parameters']
+}
+
+def coreDir = layout.buildDirectory.dir('isolated/core')
+
+def owned = ['catalog/Owner*','catalog/Rows*','catalog/Batch*','catalog/ContentWriter*',
+        'catalog/CatalogStore*','catalog/CatalogOwner*']
+def splitClasses = tasks.register('splitClassesOnly', Sync) {
+    dependsOn compileCatalogCoreJava
+    into coreDir
+    from sourceSets.catalogCore.output.classesDirs
+    from(sourceSets.main.output.classesDirs) {
+        exclude owned
+        exclude 'catalog/HistoryModel*'
+        exclude 'jp/co/translacat/domain/novel/episode/respository/EpisodeContentRepositoryImpl*'
+        exclude 'jp/co/translacat/domain/novel/episode/respository/EpisodeContentBatchRepository*'
+        // 분리판에 새 타입이 있으면 원래 구현의 중첩 클래스도 함께 제외한다.
+        eachFile { f ->
+            def name = f.path.tokenize('$')[0].replaceAll(/\.class$/, '') + '.java'
+            // QueryDSL 생성물과 중첩 클래스도 분리판 소스를 기준으로 선택한다.
+            if (file("src/catalogCore/java/" + name).exists()
+                    || sourceSets.catalogCore.output.classesDirs.files.any { new File(it,f.path).isFile() }) {
+                f.exclude()
+            }
+        }
+    }
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+}
+def runtimeLibs = configurations.runtimeClasspath
+def packageCore = tasks.register('catalogCoreJar', tasks.named('bootJar').get().class.superclass) {
+    dependsOn splitClasses, processResources
+    archiveFileName = 'core-split.jar'
+    mainClass = 'jp.co.translacat.TranslacatApplication'
+    targetJavaVersion = JavaVersion.VERSION_21
+    classpath = files(coreDir, sourceSets.main.output.resourcesDir, runtimeLibs)
+}

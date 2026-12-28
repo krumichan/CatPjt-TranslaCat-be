@@ -168,13 +168,31 @@ public class AccountDeletionPersonalData {
      * @return 객체와 쓰기 기록이 모두 정리됐으면 true, 아직 확인할 내용이 있으면 false
      */
     public boolean cleanObjects(String operationId) {
-        // 기존 통합 단계와 분리한 정리기가 모두 끝나기 전에는 객체 정리를 확정하지 않는다.
+        return cleanObjectsWithVerifiedOwners(operationId, List.of());
+    }
+
+    /** 결합 도메인의 현재 임대와 양쪽 증거를 확인한 워커에서만 호출한다. */
+    boolean cleanObjectsAfterJointProof(String operationId) {
+        return cleanObjectsWithVerifiedOwners(operationId, List.of("SRC:ACCOUNTBOOK", "SRC:NOVEL"));
+    }
+
+    /** 같은 임대에서 실제 증명한 소유자 목록만 기존 객체 검사에서 제외한다. */
+    boolean cleanObjectsWithVerifiedOwners(String operationId, List<String> verifiedOwners) {
+        var parameters = new java.util.ArrayList<Object>();
+        parameters.add(operationId);
+        parameters.addAll(verifiedOwners);
+        String owners = """
+                select count(*) from account_deletion_step where operation_id=? and step like 'SRC:%'
+                  and status<>'COMPLETED'
+                """;
+        if (!verifiedOwners.isEmpty()) {
+            owners += " and step not in ("
+                    + String.join(",", java.util.Collections.nCopies(verifiedOwners.size(), "?")) + ")";
+        }
         if (jdbc.queryForObject(
                     "select count(*) from account_deletion_step where operation_id=? and step='BE_DATA' and status='COMPLETED'",
                     Long.class, operationId)
-                != 1 || jdbc.queryForObject(
-                        "select count(*) from account_deletion_step where operation_id=? and step like 'SRC:%' and status<>'COMPLETED'",
-                        Long.class, operationId) != 0)
+                != 1 || jdbc.queryForObject(owners, Long.class, parameters.toArray()) != 0)
             return false;
 
         ImageStoragePort objects = storage.getIfAvailable();

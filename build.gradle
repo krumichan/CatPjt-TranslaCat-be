@@ -139,3 +139,5 @@ tasks.named('jar') {
 clean {
     delete file(generated)
 }
+
+apply from: 'catalog-core.gradle'

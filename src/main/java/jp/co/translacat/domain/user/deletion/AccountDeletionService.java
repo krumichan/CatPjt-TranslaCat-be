@@ -4,6 +4,7 @@ import jakarta.persistence.EntityManager;
 import jp.co.translacat.domain.user.auth.AuthException;
 import jp.co.translacat.domain.user.entity.User;
 import org.springframework.http.HttpStatus;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -21,6 +22,8 @@ public class AccountDeletionService {
     private final AccountDeletionRemoteClients remote;
     private final AccountDeletionPersonalData personalData;
     private final AuditArchiveLifecycle auditArchives;
+    private CoreBookArchiveOwnership bookArchiveOwnership;
+    private RegisteredDeletionFinalization registeredFinalization;
     private final JdbcTemplate jdbc;
     private final EntityManager entities;
     private final TransactionTemplate tx;
@@ -39,6 +42,18 @@ public class AccountDeletionService {
         this.jdbc = jdbc;
         this.entities = entities;
         this.tx = new TransactionTemplate(transactions);
+    }
+
+    /** 실제 Core 구동에서는 구 가계부 소유자 원장을 필수로 연결한다. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void installBookArchiveOwnership(CoreBookArchiveOwnership ownership) {
+        this.bookArchiveOwnership = ownership;
+    }
+
+    /** 검증된 신규 등록 형식은 기능 선택이 명시된 접수에만 적용한다. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void installRegisteredFinalization(RegisteredDeletionFinalization finalization) {
+        this.registeredFinalization = finalization;
     }
 
     /**
@@ -60,14 +75,8 @@ public class AccountDeletionService {
             throw DeletionTokens.invalid();
 
         // 미배포/장애 downstream에서는 첫 계정 상태 변경 전에 중단한다. 호출 중에는 DB 잠금이 없다.
-        remote.requireReady(userId);
-        try {
-            auditArchives.requireReady();
-            personalData.requireReady();
-        } catch (RuntimeException unavailable) {
-            throw new AuthException(HttpStatus.SERVICE_UNAVAILABLE, "ACCOUNT_DELETION_SERVICES_UNAVAILABLE",
-                    "데이터 정리 서비스 준비 상태를 확인하고 있습니다.");
-        }
+        requireAdmissionReady(userId);
+
         return tx.execute(status -> {
             // push 변경과 같은 registry 잠금을 먼저 사용해 늦은 PUT과 탈퇴의 역순 잠금을 피한다.
             jdbc.queryForObject("select id from push_registry_lock where id=1 for update", Integer.class);
@@ -92,6 +101,26 @@ public class AccountDeletionService {
             store.addRequiredSteps(request.operationId(), remote.requiredFeatureSteps(), now);
             store.addRequiredSteps(request.operationId(), personalData.ownerSteps(), now);
             auditArchives.register(request.operationId(), now);
+            if (registeredFinalization != null && registeredFinalization.accepting()) {
+                // 준비 검사 직후 스키마나 권한이 바뀌어도 접수 트랜잭션 전체를 보류한다.
+                try {
+                    registeredFinalization.register(request.operationId(), now);
+                } catch (DataAccessException unavailable) {
+                    throw AccountDeletionRemoteClients.unavailable();
+                }
+            } else {
+                if (bookArchiveOwnership != null) {
+                    bookArchiveOwnership.register(request.operationId());
+                }
+                store.pinNovel(request.operationId(), now);
+                if (bookArchiveOwnership != null
+                        && store.novelMode(request.operationId()) == NovelSettlement.Mode.JOINT) {
+                    String generation = bookArchiveOwnership.archivedGeneration(request.operationId());
+                    if (generation != null) {
+                        CoreJointDeletion.pin(jdbc, request.operationId(), generation);
+                    }
+                }
+            }
             store.consume(proof, now);
             personalData.captureProfileObjects(request.operationId(), userId);
             // 삭제할 객체 식별자를 먼저 확보한 후 계정을 차단한다. 그다음 모든 기기·세션과 프로필을 같은 트랜잭션에서 정리한다.
@@ -156,6 +185,25 @@ public class AccountDeletionService {
         return new AuthException(
                 HttpStatus.TOO_MANY_REQUESTS, "ACCOUNT_DELETION_RATE_LIMITED", "잠시 후 다시 확인해 주세요.", 60);
     }
+    /** 상태 변경 없이 신규 탈퇴의 원장과 데이터 소유 서비스에 대한 현재 준비 상태를 확인한다. */
+    void requireAdmissionReady(long userId) {
+        requireEnabled();
+        if (registeredFinalization != null) {
+            registeredFinalization.requireAdmissionReady();
+        }
+        remote.requireReady(userId);
+        try {
+            auditArchives.requireReady();
+            if (bookArchiveOwnership != null) {
+                bookArchiveOwnership.requireReady();
+            }
+            personalData.requireReady();
+        } catch (RuntimeException unavailable) {
+            throw new AuthException(HttpStatus.SERVICE_UNAVAILABLE, "ACCOUNT_DELETION_SERVICES_UNAVAILABLE",
+                    "데이터 정리 서비스 준비 상태를 확인하고 있습니다.");
+        }
+    }
+
     private Status from(AccountDeletionStore.Operation row) {
         return new Status(
                 row.operationId(), row.status(), row.requestedAtUtc(), row.completedAtUtc(), row.receiptExpiresAtUtc());

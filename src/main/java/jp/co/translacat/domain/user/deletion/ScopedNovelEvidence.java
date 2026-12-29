@@ -36,7 +36,12 @@ interface ScopedNovelEvidence {
     record Verified(Owner owner, NovelSettlement.Claim claim, String manifest, Conclusion conclusion,
                     Instant deadline, String receiptFingerprint) {}
 
-    record Result(Plan plan, List<Verified> proofs) {
+    record Result(Plan plan, List<Verified> proofs, long epoch) {
+        /** 구 검증 어댑터는 기존 완료 경로에서만 사용할 수 있다. */
+        Result(Plan plan, List<Verified> proofs) {
+            this(plan, proofs, 0);
+        }
+
         /** 동일 계획에 대해 명시적으로 빈 소유자와 실제 작업을 완료한 소유자의 증명을 구분한다. */
         Valid checked(NovelSettlement.Claim current) {
             String frozen = plan == null ? null : plan.frozen(current);

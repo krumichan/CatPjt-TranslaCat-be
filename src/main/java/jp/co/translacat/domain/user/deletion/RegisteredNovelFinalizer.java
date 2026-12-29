@@ -11,6 +11,7 @@ import java.time.Instant;
 @Component
 @ConditionalOnProperty(name = "novel.settlement.enabled", havingValue = "true")
 final class RegisteredNovelFinalizer implements DeletionFinalizationParticipant {
+    static final String MODULE = "novel-v1";
     private final JdbcTemplate jdbc;
     private final AccountDeletionStore store;
     private final NovelSettlement settlement;
@@ -28,7 +29,7 @@ final class RegisteredNovelFinalizer implements DeletionFinalizationParticipant 
     /** 기존 소설 영수증 계약을 사용하는 모듈 식별자다. */
     @Override
     public String id() {
-        return "novel-v1";
+        return MODULE;
     }
 
     /** 기존 정산 단계와 공개 Go 단계의 접수 조건을 그대로 검증한다. */
@@ -76,7 +77,7 @@ final class RegisteredNovelFinalizer implements DeletionFinalizationParticipant 
             return null;
         }
         var checked = result == null ? null : result.checked(claim);
-        return checked == null ? null : new NovelProof(registered, claim, checked);
+        return checked == null ? null : new NovelProof(registered, claim, checked, result.epoch());
     }
 
     // 현재 challenge에서 확인된 계획만 최초 한 번 기록한다. 완료 증명과 사용자 상태는 여기에 기록하지 않는다.
@@ -101,7 +102,11 @@ final class RegisteredNovelFinalizer implements DeletionFinalizationParticipant 
         private final NovelSettlement.Claim claim;
         private final ScopedNovelEvidence.Valid proof;
 
-        private NovelProof(Registration registration, NovelSettlement.Claim claim, ScopedNovelEvidence.Valid proof) {
+        private final long epoch;
+
+        private NovelProof(Registration registration, NovelSettlement.Claim claim, ScopedNovelEvidence.Valid proof,
+                long epoch) {
+            this.epoch = epoch;
             this.registration = registration;
             this.claim = claim;
             this.proof = proof;
@@ -133,6 +138,23 @@ final class RegisteredNovelFinalizer implements DeletionFinalizationParticipant 
         public PreparedProof refresh() {
             var current = inspect(registration, claim);
             return current != null && proof.evidence().equals(current.proof.evidence()) ? current : null;
+        }
+
+        /** 현재 소설 승인 원문에서 사용한 요청을 고정해 Core용 소비 예약과 연결한다. */
+        @Override
+        public NovelConsumeWire.Binding externalBinding(String registry) {
+            if (epoch <= 0) {
+                return null;
+            }
+            String scope = settlement.rangeScope(claim);
+            try {
+                String request = DeletionTokens.hash(new com.fasterxml.jackson.databind.ObjectMapper()
+                        .writeValueAsString(new NovelSettlement.Frozen("confirm", scope, claim)));
+                return new NovelConsumeWire.Binding(scope, claim.acceptance(), claim.lease(), epoch, request, registry,
+                        proof.manifest(), proof.evidence());
+            } catch (com.fasterxml.jackson.core.JsonProcessingException unavailable) {
+                return null;
+            }
         }
 
         /** Core 최종 거래에서 소설 증거만 저장하고 단계는 조정자에게 맡긴다. */

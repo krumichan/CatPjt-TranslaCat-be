@@ -1,18 +1,21 @@
 package jp.co.translacat.domain.user.deletion;
 
 import jp.co.translacat.novel.application.NovelAudioObjectStore;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Supplier;
 
 /** 개인 작업·용어집과 음성을 삭제하고 타인의 공유 번역 사본은 보존한다. */
 @Component
@@ -22,6 +25,7 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
     private final TransactionTemplate transactions;
     private final NovelAudioObjectStore objects;
     private final Path spoolRoot;
+    private NovelRetainedOwnership retainedOwnership;
 
     public NovelAccountDeletionCleanup(JdbcTemplate jdbc, PlatformTransactionManager manager,
             NovelAudioObjectStore objects,
@@ -32,6 +36,12 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
         this.spoolRoot = Path.of(spoolDirectory).toAbsolutePath().normalize();
     }
 
+    // 기존 설치에는 연결을 추가하지 않는다. 보호 분리판만 동일 소유권을 매번 검사한다.
+    @Autowired(required = false)
+    void bindRetainedOwnership(NovelRetainedOwnership ownership) {
+        this.retainedOwnership = ownership;
+    }
+
     @Override
     public String domain() {
         return "NOVEL";
@@ -39,6 +49,7 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
 
     @Override
     public void requireReady() {
+        requireOwnership();
         jdbc.queryForList(
                 "SELECT operation_id,identity_hash,max_attempt,delete_after,completed FROM novel_account_deletion_audio WHERE 1=0");
         jdbc.queryForList("SELECT identity_hash,attempt,user_id,state FROM novel_audio_object_write WHERE 1=0");
@@ -65,7 +76,14 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
 
     @Override
     public boolean clean(AccountDeletionStore.Operation operation) {
+        // 외부 객체 호출 동안 호출자의 DB 거래에 편입된 행 잠금을 유지하지 않는다.
+        if (retainedOwnership != null && TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("NOVEL_SUCCESSOR_CLEAN_IN_TRANSACTION");
+        }
+
         transactions.executeWithoutResult(status -> {
+            requireOwnership();
+
             // 개인 소설 쓰기와 같은 사용자 잠금을 얻는다. provider는 잠금 밖에서 실행되어도 결과 저장은 차단된다.
             var states = jdbc.queryForList(
                     "SELECT account_state FROM `user` WHERE id=? FOR UPDATE", String.class, operation.userId());
@@ -97,14 +115,15 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
 
         // 큐에 포착된 정확한 전용 키만 삭제한다. 실패하면 큐를 남겨 다음 worker가 이어서 처리한다.
         // PUT의 30초 hard timeout 뒤 원격 저장 완료가 늦게 관측되는 경우도 15초 더 기다린 뒤 지운다.
-        var pending = jdbc.query(
+        var pending = withOwnership(() -> jdbc.query(
                 "SELECT identity_hash,max_attempt FROM novel_account_deletion_audio WHERE operation_id=? AND completed=FALSE AND delete_after<=? ORDER BY identity_hash LIMIT 20",
                 (row, index)
                         -> new AudioKey(row.getString(1), row.getInt(2)),
-                operation.operationId(), System.currentTimeMillis());
+                operation.operationId(), System.currentTimeMillis()));
         for (AudioKey key : pending) {
             validate(key);
             for (int attempt = 1; attempt <= key.attempts(); attempt++) {
+                requireOwnership();
                 objects.deleteAudio("novel/audio/v1/" + key.identity() + "/" + attempt + ".wav");
                 Path spool = spoolRoot.resolve(key.identity() + "-" + attempt + ".wav").normalize();
                 if (!spool.startsWith(spoolRoot))
@@ -115,10 +134,15 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
                     throw new IllegalStateException("Novel spool cleanup unavailable");
                 }
             }
-            jdbc.update(
+            withOwnership(() -> jdbc.update(
                     "UPDATE novel_account_deletion_audio SET completed=TRUE WHERE operation_id=? AND identity_hash=?",
-                    operation.operationId(), key.identity());
+                    operation.operationId(), key.identity()));
         }
+        return withOwnership(() -> finishDatabaseCleanup(operation));
+    }
+
+    // 원격 호출이 끝난 뒤 DB에서 미결 여부를 확정한다. 이동 중이면 완료나 삭제를 기록하지 않는다.
+    private boolean finishDatabaseCleanup(AccountDeletionStore.Operation operation) {
         boolean complete =
                 jdbc.queryForObject(
                         "SELECT COUNT(*) FROM novel_account_deletion_audio WHERE operation_id=? AND completed=FALSE",
@@ -141,6 +165,24 @@ public class NovelAccountDeletionCleanup implements AccountDeletionDomainCleanup
                     "DELETE FROM novel_audio_object_write WHERE user_id=? AND state='COMPLETED'", operation.userId());
         }
         return complete;
+    }
+
+    // 보호판은 실제 DB 일괄 처리와 같은 짧은 트랜잭션에서 이동 원장을 잠근다.
+    private <T> T withOwnership(Supplier<T> action) {
+        if (retainedOwnership == null) {
+            return action.get();
+        }
+        return transactions.execute(status -> {
+            requireOwnership();
+            return action.get();
+        });
+    }
+
+    // 객체 저장소에 접근할 때도 새 소유권을 확인하되 연결 잠금을 외부로 가져가지 않는다.
+    private void requireOwnership() {
+        if (retainedOwnership != null) {
+            retainedOwnership.requireCoreOwner();
+        }
     }
 
     private void purgePersonalRows(long userId) {

@@ -37,7 +37,14 @@ public class NovelAudioAssetStore {
         this(jdbc, null);
     }
 
+    /** 저장소가 주입되기 전에 해당 세대의 원문과 발행 위치를 확인한다. */
     @Autowired
+    public NovelAudioAssetStore(JdbcTemplate jdbc, NovelAccountFence accountFence,
+            @org.springframework.beans.factory.annotation.Value("${novel.gateway.native-enabled:}") String mode,
+            @org.springframework.beans.factory.annotation.Value("${novel.release.generation:}") String generation) {
+        this(NovelReleaseGuard.checked(jdbc, mode, generation), accountFence);
+    }
+
     public NovelAudioAssetStore(JdbcTemplate jdbc, NovelAccountFence accountFence) {
         this.accountFence = accountFence;
         this.jdbc = jdbc;

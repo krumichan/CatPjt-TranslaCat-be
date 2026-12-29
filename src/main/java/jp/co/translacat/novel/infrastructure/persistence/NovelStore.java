@@ -34,7 +34,15 @@ public class NovelStore implements NovelRepository {
         this(jdbc, manager, json, null);
     }
 
+    /** 저장소가 주입되기 전에 해당 세대의 원문과 발행 위치를 확인한다. */
     @Autowired
+    public NovelStore(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager manager,
+            ObjectMapper json, NovelAccountFence accountFence,
+            @org.springframework.beans.factory.annotation.Value("${novel.gateway.native-enabled:}") String mode,
+            @org.springframework.beans.factory.annotation.Value("${novel.release.generation:}") String generation) {
+        this(NovelReleaseGuard.checked(jdbc, mode, generation), manager, json, accountFence);
+    }
+
     public NovelStore(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager manager,
             ObjectMapper json, NovelAccountFence accountFence) {
         this.accountFence = accountFence;

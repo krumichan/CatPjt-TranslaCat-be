@@ -193,6 +193,41 @@ final class NovelSettlement {
         }
     }
 
+    /** 등록된 임대 명령만 기존 Core 동결 용도로 서명한다. 자격이나 개인키를 반환하지 않는다. */
+    SignedRange signedRange(String action, String scope, Claim claim) throws Exception {
+        check(("freeze".equals(action) || "confirm".equals(action)) && scope.equals(rangeScope(claim)));
+        byte[] body = json.writeValueAsBytes(new Frozen(action, scope, claim));
+        return new SignedRange(new String(body, java.nio.charset.StandardCharsets.UTF_8),
+                sign(utf("novel/freeze/1/" + hash(body))));
+    }
+
+    /** 현재 원장을 통과한 OV2 역할 0의 고정 용도와 두 원문 지문만 서명한다. */
+    byte[] signCustodyReply(byte[] command, byte[] approval) throws Exception {
+        check(command.length == 32 && approval.length == 32);
+        return Base64.getUrlDecoder().decode(sign(json.writeValueAsBytes(List.of(
+                "novel/wav/1/reply", 0, custodyDigest(command), custodyDigest(approval)))));
+    }
+
+    // Go의 [32]byte JSON 배열은 Base64가 아닌 부호 없는 정수 배열이다.
+    private static List<Integer> custodyDigest(byte[] bytes) {
+        return java.util.stream.IntStream.range(0, bytes.length)
+                .map(index -> Byte.toUnsignedInt(bytes[index])).boxed().toList();
+    }
+
+    record SignedRange(String body, String signature) {}
+
+    /** 소유자 서명은 기존 설정의 고정 네 권한을 사용한다. 원격 응답에서 신뢰 키를 받지 않는다. */
+    java.util.Map<ScopedNovelEvidence.Owner, PublicKey> rangeAuthorities() {
+        return java.util.Map.of(ScopedNovelEvidence.Owner.GO, keys.get(0), ScopedNovelEvidence.Owner.LEGACY, keys.get(1),
+                ScopedNovelEvidence.Owner.OBJECT, keys.get(2), ScopedNovelEvidence.Owner.SPOOL, keys.get(3));
+    }
+
+    /** 승인 공개키가 Core 요청이나 다른 범위 역할과 같은 경우 결합을 거부한다. */
+    boolean separateAdmissionAuthority(PublicKey candidate) throws Exception {
+        byte[] check = utf("novel/core-admission/key-separation/1");
+        return !keys.contains(candidate) && !verified(candidate, check, sign(check));
+    }
+
     // OV2의 고정 배열 표현만 사용한다.
     private String tag(long actor, String operation) throws Exception {
         var mac = Mac.getInstance("HmacSHA256");

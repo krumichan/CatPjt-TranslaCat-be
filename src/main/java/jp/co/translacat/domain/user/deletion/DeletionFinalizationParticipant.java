@@ -49,5 +49,10 @@ interface DeletionFinalizationParticipant {
 
         /** Core 완료 거래에서 자신의 증거만 소비하고 비개인 지문을 반환한다. */
         String consume();
+
+        /** 외부 소비 승인에 필요한 검증된 결속이다. 직접 확인하는 모듈은 null을 반환한다. */
+        default NovelConsumeWire.Binding externalBinding(String registry) {
+            return null;
+        }
     }
 }

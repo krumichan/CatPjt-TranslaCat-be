@@ -28,6 +28,11 @@ class CatalogConfig {
                 || !env.getProperty("novel.detail.remote-enabled",Boolean.class,false)) {
             throw new IllegalStateException("CATALOG_PROFILE_REQUIRED");
         }
+        if (!env.getProperty("novel.gateway.legacy-cleanup-enabled", Boolean.class, true)
+                && (!env.getProperty("novel.gateway.native-enabled", Boolean.class, false)
+                    || env.getProperty("novel.gateway.providers.enabled", Boolean.class, false))) {
+            throw new IllegalStateException("NOVEL_HISTORY_LOCAL_ROUTE");
+        }
         return new catalog.Wiring(jdbc,port,origins,read,write,erase,generation);
     }
 

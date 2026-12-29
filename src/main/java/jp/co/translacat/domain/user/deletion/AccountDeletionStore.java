@@ -83,7 +83,7 @@ public class AccountDeletionStore {
     }
 
     // 사용자 차단이 복원·동시 변경으로 풀렸으면 원격 요청과 완료 모두 보류한다.
-    private boolean pendingNovelAccount(long actor) {
+    boolean pendingNovelAccount(long actor) {
         return jdbc.queryForList("select account_state from `user` where id=? for update", String.class, actor)
                 .equals(List.of("DELETION_PENDING"));
     }

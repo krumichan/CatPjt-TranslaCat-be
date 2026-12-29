@@ -57,7 +57,7 @@ final class NovelRangeProofVerifier {
                     Instant.ofEpochMilli(plan.until()), DeletionTokens.hash(receipt.signature()))).toList();
             return new ScopedNovelEvidence.Result(
                     new ScopedNovelEvidence.Plan(claim, plan.kind(), manifest, plan.go(), plan.legacy(), plan.joint()),
-                    proofs);
+                    proofs, json.readTree(DECODER.decode(goHeader.split("\\.", -1)[0])).get(4).longValue());
         } catch (java.io.IOException | GeneralSecurityException | IllegalArgumentException invalid) {
             return null;
         }

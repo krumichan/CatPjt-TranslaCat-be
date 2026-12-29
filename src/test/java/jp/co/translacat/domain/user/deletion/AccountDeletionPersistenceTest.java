@@ -73,6 +73,15 @@ class AccountDeletionPersistenceTest {
         for (String statement : sql.replaceAll("(?m)^--.*$", "").split(";"))
             if (!statement.isBlank())
                 jdbc.execute(statement);
+        // 신규 Core는 구 작업을 진행하기 전에 소비 예약을 대조한다. H2에도 같은 FK와 고유 키를 둔다.
+        String consumeDdl = Files.readString(Path.of("scripts/sql/20261228_novel_core_consume.sql"))
+                                 .replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ")
+                                 .replace("ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin", "")
+                                 .replace("UNIQUE KEY account_deletion_novel_consume_intent",
+                                          "CONSTRAINT account_deletion_novel_consume_intent UNIQUE");
+        jdbc.execute(consumeDdl);
+        jdbc.update("delete from account_deletion_novel_consume");
+
         jdbc.execute("create table if not exists push_registry_lock(id int primary key)");
         jdbc.execute(
                 "create table if not exists push_installation(installation_id varchar(36) primary key,user_id bigint)");

@@ -35,6 +35,14 @@ final class RegisteredDeletionFinalization {
     private final AccountDeletionPersonalData personal;
     private final AuditArchiveLifecycle audit;
     private final TransactionTemplate tx;
+    private final NovelCoreConsume novelConsume;
+    private NovelCoreConsume.Wake novelWake;
+    private boolean detachedHistory;
+    private boolean successorCustody;
+    private org.springframework.beans.factory.ObjectProvider<NovelHistoryPlacement> custodyPlacement;
+    private org.springframework.beans.factory.ObjectProvider<VerifiedNovelScopeSource> novelEvidence;
+    @Value("${novel.settlement.core-consume.enabled:false}")
+    private boolean novelExternal;
     private final ObjectMapper json = new ObjectMapper()
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -49,6 +57,7 @@ final class RegisteredDeletionFinalization {
         this.personal = personal;
         this.audit = audit;
         this.tx = new TransactionTemplate(manager);
+        this.novelConsume = new NovelCoreConsume(jdbc);
         this.accepting = accepting;
         var registered = new LinkedHashMap<String, DeletionFinalizationParticipant>();
         for (var participant : participants) {
@@ -59,6 +68,36 @@ final class RegisteredDeletionFinalization {
         this.modules = Map.copyOf(registered);
     }
 
+    /** Go 수신기가 준비된 설치에서만 전용 소비 시작 경계를 주입한다. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void installNovelWake(NovelCoreConsume.Wake wake) {
+        this.novelWake = wake;
+    }
+
+    /** 목록도 분리하고 구 정리를 끈 설치에서는 역사 기록의 증명을 새 접수와 기존 작업에 요구한다. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureDetachedHistory(org.springframework.core.env.Environment env,
+            org.springframework.beans.factory.ObjectProvider<VerifiedNovelScopeSource> source) {
+        detachedHistory = env.matchesProfiles("catalog-split")
+                && !env.getProperty("novel.gateway.legacy-cleanup-enabled", Boolean.class, true);
+        novelEvidence = source;
+        successorCustody = env.getProperty("novel.release.successor-custody", Boolean.class, false);
+        if (successorCustody && !detachedHistory) {
+            throw new IllegalStateException("NOVEL_SUCCESSOR_CONFIGURATION");
+        }
+    }
+
+    /** 새 전환판에서 필요한 부모 검사를 주입한다. 지정한 검사기가 빠지면 원격 의무를 진행하지 않는다. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void installNovelCustodyPlacement(org.springframework.beans.factory.ObjectProvider<NovelHistoryPlacement> placement) {
+        custodyPlacement = placement;
+    }
+
+    /** 별도 루프백 TLS 수신기가 이 조정자의 단일 소비 서비스를 사용한다. */
+    NovelCoreConsume novelConsume() {
+        return novelConsume;
+    }
+
     /** 명시적으로 새 접수를 선택했는지 나타낸다. 기존 등록의 재개에는 이 스위치가 필요하지 않다. */
     boolean accepting() {
         return accepting;
@@ -66,6 +105,8 @@ final class RegisteredDeletionFinalization {
 
     /** 신규 등록이 활성일 때 현재 접수 계정이 원장의 네 필드를 조회할 수 있는지 확인한다. */
     void requireAdmissionReady() {
+        require(!detachedHistory || accepting && detachedHistoryReady()
+                && novelEvidence.getIfUnique().readyForAdmission());
         if (!accepting) {
             return;
         }
@@ -82,6 +123,8 @@ final class RegisteredDeletionFinalization {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw AccountDeletionRemoteClients.unavailable();
         }
+        // 게이트를 통과한 실제 접수에서만 쓰기 권한을 재검사한다. 관리자 GET에는 쓰기 문장이 없다.
+        require(!detachedHistory || detachedHistoryReady() && detachedHistoryWritable());
         var registrations = new ArrayList<DeletionFinalizationParticipant.Registration>();
         for (String key : modules.keySet().stream().sorted().toList()) {
             var item = modules.get(key).register(id, now);
@@ -92,7 +135,7 @@ final class RegisteredDeletionFinalization {
         }
         store.addRequiredSteps(id, List.of(BARRIER), now);
         var plan = new Plan(List.copyOf(registrations), roster(id));
-        require(plan.valid());
+        require(plan.valid() && (!detachedHistory || hasHistory(plan) && detachedHistoryReady()));
         String packed = pack(plan);
         require(jdbc.update("""
                 update account_deletion_operation set finalization_version=2,finalization_plan=?,
@@ -112,6 +155,8 @@ final class RegisteredDeletionFinalization {
         var digest = operation.get("finalization_plan_digest");
         if (version == null && packed == null && digest == null && !steps.contains(BARRIER)
                 && operation.get("finalization_evidence") == null) {
+            // 일부 Core 원장 복원에서 등록 표식이 함께 빠져도 구 작업으로 진행하지 않는다.
+            require(!detachedHistory && !reserved(id));
             return null;
         }
         require(version instanceof Number number && number.intValue() == 2
@@ -130,6 +175,9 @@ final class RegisteredDeletionFinalization {
 
     /** 현재 등록으로 대체하지 않고 접수 당시에 고정된 모듈만 조회한다. */
     boolean available(String id, Plan plan) {
+        if (detachedHistory && (!hasHistory(plan) || !detachedHistoryTransport())) {
+            return false;
+        }
         for (var registration : plan.registrations()) {
             var module = modules.get(registration.module());
             if (module == null || !module.matches(id, registration)) {
@@ -155,8 +203,12 @@ final class RegisteredDeletionFinalization {
         require(!TransactionSynchronizationManager.isActualTransactionActive());
         String id = operation.operationId();
         var group = plan.heldSteps();
+        boolean hasNovel = plan.registrations().stream().anyMatch(item -> RegisteredNovelFinalizer.MODULE.equals(item.module()));
+        if (hasNovel && novelExternal && novelWake == null) {
+            return;
+        }
         var attempt = tx.execute(status -> {
-            if (!current(operation, plan, false)) {
+            if (!current(operation, plan, false) || reserved(id)) {
                 return null;
             }
             Instant now = Instant.now();
@@ -202,8 +254,116 @@ final class RegisteredDeletionFinalization {
                 entry.setValue(refreshed);
             }
         }
-        tx.executeWithoutResult(status -> {
+        if (hasNovel && novelExternal) {
+            stageNovel(operation, plan, attempt, proofs);
+            return;
+        }
+        complete(operation, plan, attempt, proofs, null, Long.MAX_VALUE);
+    }
+
+    // 활성 분리판에서는 준비가 빠진 증명 또는 키를 빈 역사로 취급할 수 없다.
+    private boolean hasHistory(Plan plan) {
+        return plan.registrations().stream().anyMatch(item -> RegisteredNovelFinalizer.MODULE.equals(item.module())
+                && NovelSettlement.STEPS.equals(item.steps()))
+                && plan.registrations().stream().anyMatch(item -> "novel-catalog-v1".equals(item.module())
+                    && List.of("CATALOG_AUDIT").equals(item.steps()));
+    }
+
+    // 관리자 상태 검사에는 공개 데이터 없이 필수 원장의 직접 읽기만 수행한다.
+    private boolean detachedHistoryReady() {
+        if (!detachedHistoryTransport()) {
+            return false;
+        }
+        try {
+            jdbc.queryForList("select operation_id,intent,registry,proof_until,receipt "
+                    + "from account_deletion_novel_consume where 1=0");
+            jdbc.queryForList("select novel_acceptance,novel_authority,novel_lease,novel_nonce,novel_manifest,novel_evidence "
+                    + "from account_deletion_operation where 1=0");
+            return true;
+        } catch (DataAccessException unavailable) {
+            return false;
+        }
+    }
+
+    // 실제 접수 거래에서 권한을 검사하되 0행 문장은 예약이나 작업을 추가하지 않는다.
+    private boolean detachedHistoryWritable() {
+        try {
+            jdbc.update("""
+                    insert into account_deletion_novel_consume (operation_id,intent,registry,proof_until)
+                    select operation_id,intent,registry,proof_until from account_deletion_novel_consume where 1=0
+                    """);
+            jdbc.update("update account_deletion_novel_consume set receipt=null where 1=0");
+            return true;
+        } catch (DataAccessException unavailable) {
+            return false;
+        }
+    }
+
+    // 활성 등록 형식은 서명 검증 공급자와 현재 Go 소비 수신을 둘 다 요구한다.
+    private boolean detachedHistoryTransport() {
+        // 초기 준비, 실제 접수, 미완료 재시도와 최종 거래가 같은 Core 배치 경계를 사용한다.
+        if (successorCustody) {
+            var placement = custodyPlacement == null ? null : custodyPlacement.getIfUnique();
+            if (placement == null || !placement.allowsRemoteHistory()) {
+                return false;
+            }
+        }
+        if (!novelExternal || novelWake == null || !modules.containsKey(RegisteredNovelFinalizer.MODULE)
+                || !modules.containsKey("novel-catalog-v1")) {
+            return false;
+        }
+        var provider = novelEvidence.getIfUnique();
+        return provider != null && provider.hasChannel();
+    }
+
+    // 이전 가계부 단독 설치에는 예약 표 DDL이 없다. MySQL의 명시적 표 부재만 비활성 호환으로 허용한다.
+    private boolean reserved(String id) {
+        try {
+            return novelConsume.reserved(id);
+        } catch (DataAccessException failure) {
+            if (!detachedHistory && !novelExternal && failure.getMostSpecificCause() instanceof java.sql.SQLException sql
+                    && sql.getErrorCode() == 1146 && "42S02".equals(sql.getSQLState())) {
+                return false;
+            }
+            throw failure;
+        }
+    }
+
+    // 공통 임대 전체를 잠근 뒤 같은 계획, 현 도메인 증거와 마감을 하나의 소비 의도로 저장한다.
+    private void stageNovel(AccountDeletionStore.Operation operation, Plan plan, Attempt attempt,
+            Map<String, DeletionFinalizationParticipant.PreparedProof> proofs) {
+        var prepared = tx.execute(status -> {
             if (!ready(operation, plan, attempt, proofs, true)) {
+                return null;
+            }
+            var registry = jdbc.queryForObject("""
+                    select finalization_plan_digest from account_deletion_operation where operation_id=?
+                    """, String.class, operation.operationId());
+            var binding = proofs.get(RegisteredNovelFinalizer.MODULE).externalBinding(registry);
+            if (binding == null) {
+                return null;
+            }
+            var deadline = proofs.values().stream().map(DeletionFinalizationParticipant.PreparedProof::deadline)
+                    .min(Instant::compareTo).filter(value -> value.isBefore(attempt.lease().deadline()))
+                    .orElse(attempt.lease().deadline());
+            var reserve = new NovelCoreConsume.Prepared(operation.operationId(), binding, deadline.toEpochMilli(),
+                    (current, requestUntil) -> complete(operation, plan, attempt, proofs, current, requestUntil));
+            return novelConsume.stage(reserve) ? reserve : null;
+        });
+        if (prepared != null) {
+            novelConsume.dispatch(prepared, () -> novelWake.begin(prepared.binding(),
+                    Instant.ofEpochMilli(prepared.proofUntil())));
+        }
+    }
+
+    // 두 모드 모두 공통조정 거래를 사용한다. 어떤 외부 요청도 이 거래 안에서 호출하지 않는다.
+    private void complete(AccountDeletionStore.Operation operation, Plan plan, Attempt attempt,
+            Map<String, DeletionFinalizationParticipant.PreparedProof> proofs, NovelCoreConsume.Prepared prepared,
+            long requestUntil) {
+        String id = operation.operationId();
+        var group = plan.heldSteps();
+        tx.executeWithoutResult(status -> {
+            if (Instant.now().toEpochMilli() >= requestUntil || !ready(operation, plan, attempt, proofs, true)) {
                 return;
             }
             var evidence = new LinkedHashMap<String, String>();
@@ -227,9 +387,12 @@ final class RegisteredDeletionFinalization {
             require(jdbc.update("""
                     update `user` set account_state='DELETED' where id=? and account_state='DELETION_PENDING'
                     """, operation.userId()) == 1);
-            require(fresh(attempt, proofs));
+            require(fresh(attempt, proofs) && Instant.now().toEpochMilli() < requestUntil);
             store.complete(id, Instant.now());
             require("COMPLETED".equals(store.operation(id, true).orElseThrow().status()));
+            if (prepared != null) {
+                novelConsume.record(prepared);
+            }
         });
     }
 

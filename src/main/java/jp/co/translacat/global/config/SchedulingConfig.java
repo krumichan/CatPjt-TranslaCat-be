@@ -1,6 +1,7 @@
 package jp.co.translacat.global.config;
 
 import jp.co.translacat.domain.voice.websocket.service.VoiceConnectionRegistry;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -11,10 +12,8 @@ import org.springframework.scheduling.SchedulingAwareRunnable;
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.springframework.scheduling.config.TaskManagementConfigUtils;
 
-import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
 /** 기본 동작을 유지하고 병렬 배포에서만 공용 예약과 JVM별 음성 연결 관리를 구분한다. */
@@ -25,10 +24,21 @@ import java.nio.file.Path;
         havingValue = "true",
         matchIfMissing = true)
 public class SchedulingConfig {
+    // 관리형 세대에서만 실행기와 로컬 확인기가 같은 상태를 공유한다.
+    @Bean
+    @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+    @ConditionalOnProperty(prefix = "translacat.runtime", name = "scheduling-mode", havingValue = "managed")
+    static RuntimeActivity runtimeActivity(Environment environment) {
+        return new RuntimeActivity(
+                Path.of(environment.getRequiredProperty("translacat.runtime.scheduler-owner-file")),
+                environment.getRequiredProperty("translacat.runtime.scheduler-generation"));
+    }
+
     // Spring 기본 처리기 이름을 유지해 기본 실행기와 OCR·게시판 전용 실행기가 그대로 선택되게 한다.
     @Bean(name = TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME)
     @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
-    static ScheduledAnnotationBeanPostProcessor scheduledTasks(Environment environment) {
+    static ScheduledAnnotationBeanPostProcessor scheduledTasks(
+            Environment environment, ObjectProvider<RuntimeActivity> activity) {
         // 인프라 빈이므로 애플리케이션 빈 후처리 이전에도 읽을 수 있는 환경에서 직접 확인한다.
         String mode = environment.getProperty("translacat.runtime.scheduling-mode", "normal");
         String generation = environment.getProperty("translacat.runtime.scheduler-generation", "");
@@ -43,17 +53,15 @@ public class SchedulingConfig {
                 || !owner.isAbsolute() || owner.getParent() == null || !Files.isDirectory(owner.getParent())) {
             throw new IllegalArgumentException("Invalid managed scheduling configuration");
         }
-        return new ManagedSchedules(owner, generation);
+        return new ManagedSchedules(activity.getObject());
     }
 
-    // 이 게이트는 새 호출만 제어한다. 소유권 변경 전 기존 작업의 완료는 배포 절차에서 확인한다.
+    // 배포 도구가 소유를 회수한 뒤에도 진행 중인 작업은 스스로 마치도록 둔다.
     private static final class ManagedSchedules extends ScheduledAnnotationBeanPostProcessor {
-        private final Path owner;
-        private final String generation;
+        private final RuntimeActivity activity;
 
-        private ManagedSchedules(Path owner, String generation) {
-            this.owner = owner;
-            this.generation = generation;
+        private ManagedSchedules(RuntimeActivity activity) {
+            this.activity = activity;
         }
 
         @Override
@@ -72,25 +80,9 @@ public class SchedulingConfig {
 
                 @Override
                 public void run() {
-                    if (isOwner()) {
-                        task.run();
-                    }
+                    activity.runScheduled(task);
                 }
             };
-        }
-
-        // 배포 도구가 읽기 전용 마운트의 상위 디렉터리에서 한 줄짜리 파일을 원자적으로 교체한다.
-        private boolean isOwner() {
-            try {
-                if (!Files.isRegularFile(owner, LinkOption.NOFOLLOW_LINKS) || Files.size(owner) > 97) {
-                    return false;
-                }
-
-                String value = Files.readString(owner);
-                return generation.equals(value) || (generation + "\n").equals(value);
-            } catch (IOException | SecurityException unavailable) {
-                return false;
-            }
         }
     }
 }

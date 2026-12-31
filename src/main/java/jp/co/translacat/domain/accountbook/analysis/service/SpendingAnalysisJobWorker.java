@@ -1,5 +1,7 @@
 package jp.co.translacat.domain.accountbook.analysis.service;
 
+import jp.co.translacat.global.config.RuntimeActivity;
+
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -35,7 +37,7 @@ public class SpendingAnalysisJobWorker {
         // 이번 배정 전에 만료가 처리되어야 기한을 지난 요청이 워커를 차지하지 않는다. 메모리 대기열은 사용하지 않는다.
         for (int index = 0; index < WORKERS; index++) {
             try {
-                executor.execute(jobs::runNext);
+                RuntimeActivity.submit(executor, jobs::runNext);
             } catch (RejectedExecutionException busy) {
                 break;
             }

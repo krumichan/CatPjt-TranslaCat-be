@@ -1,5 +1,7 @@
 package jp.co.translacat.domain.imagetranslation;
 
+import jp.co.translacat.global.config.RuntimeActivity;
+
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -127,7 +129,7 @@ class ImageTranslationWorker {
     // 예약한 슬롯이 닫힌 실행기에서 거절되더라도 자원 수를 보존한다.
     private void queueReserved(Runnable task) {
         try {
-            workers.execute(() -> execute(task));
+            RuntimeActivity.submit(workers, () -> execute(task));
         } catch (java.util.concurrent.RejectedExecutionException error) {
             capacity.release();
             throw error;

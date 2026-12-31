@@ -1,5 +1,7 @@
 package jp.co.translacat.domain.voice.websocket.service;
 
+import jp.co.translacat.global.config.LocalDrainState;
+
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -12,7 +14,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Component
-public class VoiceConnectionRegistry {
+public class VoiceConnectionRegistry implements LocalDrainState {
     private final JdbcTemplate accounts;
 
     public VoiceConnectionRegistry() {
@@ -121,5 +123,15 @@ public class VoiceConnectionRegistry {
         CompletableFuture<Void> closeGracefully(String reason);
 
         void forceClose(CloseStatus status);
+    }
+
+    @Override
+    public LocalDrainState.Kind drainKind() {
+        return LocalDrainState.Kind.VOICE;
+    }
+
+    @Override
+    public boolean hasLocalState() {
+        return !sessions.isEmpty();
     }
 }

@@ -1,5 +1,7 @@
 package jp.co.translacat.domain.voice.service;
 
+import jp.co.translacat.global.config.LocalDrainState;
+
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
@@ -19,9 +21,10 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
-public class VoiceWebSocketTicketService {
+public class VoiceWebSocketTicketService implements LocalDrainState {
 
     private static final String SUBJECT = "voice-websocket";
     private static final int MAX_USED_TICKETS = 8192;
@@ -31,6 +34,7 @@ public class VoiceWebSocketTicketService {
     // 현재 단일 BE 인스턴스에서만 발급 티켓을 수락한다. 재시작 뒤 이전 티켓은 다시 쓸 수 없다.
     private final String issuer = UUID.randomUUID().toString();
     private final Map<String, Instant> usedTickets = new HashMap<>();
+    private final AtomicReference<Instant> lastExpiration = new AtomicReference<>(Instant.EPOCH);
     private Instant lastCleanup = Instant.EPOCH;
 
     public VoiceWebSocketTicketService(
@@ -48,7 +52,8 @@ public class VoiceWebSocketTicketService {
     ) {
         Instant now = Instant.now();
 
-        return Jwts.builder()
+        Instant expiration = now.plusSeconds(policy.getWebsocketTicketTtlSeconds());
+        String ticket = Jwts.builder()
                 .subject(SUBJECT)
                 .issuer(issuer)
                 .id(UUID.randomUUID().toString())
@@ -56,13 +61,13 @@ public class VoiceWebSocketTicketService {
                 .claim("sid", sessionId)
                 .claim("channel", channel.name())
                 .issuedAt(Date.from(now))
-                .expiration(Date.from(
-                        now.plusSeconds(
-                                policy.getWebsocketTicketTtlSeconds()
-                        )
-                ))
+                .expiration(Date.from(expiration))
                 .signWith(getKey())
                 .compact();
+
+        // 발급 성공 뒤 최장 유효 시각만 남긴다. 먼저 발급한 요청이 늦게 끝나도 만료 시각이 후퇴하지 않는다.
+        lastExpiration.accumulateAndGet(expiration, (left, right) -> left.isAfter(right) ? left : right);
+        return ticket;
     }
 
     public TicketClaims consume(String ticket, String expectedSessionId, VoiceChannel expectedChannel) {
@@ -151,5 +156,15 @@ public class VoiceWebSocketTicketService {
             String sessionId,
             VoiceChannel channel
     ) {
+    }
+
+    @Override
+    public LocalDrainState.Kind drainKind() {
+        return LocalDrainState.Kind.TICKET;
+    }
+
+    @Override
+    public boolean hasLocalState() {
+        return lastExpiration.get().isAfter(Instant.now());
     }
 }

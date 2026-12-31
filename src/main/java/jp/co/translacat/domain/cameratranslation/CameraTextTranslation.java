@@ -1,5 +1,7 @@
 package jp.co.translacat.domain.cameratranslation;
 
+import jp.co.translacat.global.config.LocalDrainState;
+
 import jp.co.translacat.domain.cameratranslation.CameraTranslationDtos.Mode;
 import jp.co.translacat.domain.cameratranslation.CameraTranslationDtos.SegmentResult;
 import jp.co.translacat.domain.cameratranslation.CameraTranslationDtos.SegmentStatus;
@@ -17,7 +19,7 @@ import java.util.concurrent.Semaphore;
 
 /** 촬영과 미리보기 텍스트를 같은 무상태 번역 경로에서 처리한다. */
 @Service
-class CameraTextTranslation {
+class CameraTextTranslation implements LocalDrainState {
     private static final int MAX_CALLS_PER_WINDOW = 70;
     private static final int MAX_ACTIVE_WINDOWS = 10_000;
     private static final long WINDOW_MILLIS = 60_000L;
@@ -125,5 +127,17 @@ class CameraTextTranslation {
     }
 
     private record Window(long expiresAt, int calls) {
+    }
+
+    @Override
+    public LocalDrainState.Kind drainKind() {
+        return LocalDrainState.Kind.CAMERA;
+    }
+
+    @Override
+    public synchronized boolean hasLocalState() {
+        long now = System.currentTimeMillis();
+        return simultaneous.availablePermits() != 8
+                || windows.values().stream().anyMatch(window -> window.expiresAt() > now);
     }
 }

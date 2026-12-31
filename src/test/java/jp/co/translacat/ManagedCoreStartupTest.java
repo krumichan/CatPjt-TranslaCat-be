@@ -1,6 +1,8 @@
 package jp.co.translacat;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jp.co.translacat.domain.voice.websocket.service.VoiceConnectionRegistry;
+import jp.co.translacat.global.config.DrainReporting;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -16,7 +18,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.DriverManager;
+import java.time.Duration;
+
+import static org.awaitility.Awaitility.await;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -24,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "translacat.runtime.scheduling-mode=managed",
+        "translacat.runtime.drain-report-enabled=true",
         "translacat.runtime.scheduler-generation=green_01",
         "translacat.image-translation.enabled=true",
         "translacat.image-translation.public-origin=http://127.0.0.1:1",
@@ -36,6 +44,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.main.lazy-initialization=false"
 })
 class ManagedCoreStartupTest {
+    private static Path challenge;
+
     @LocalServerPort
     private int port;
 
@@ -51,6 +61,7 @@ class ManagedCoreStartupTest {
         }
         var work = java.nio.file.Files.createTempDirectory(java.nio.file.Path.of("build").toAbsolutePath(), "gate");
         var gate = work.resolve("owner");
+        challenge = work.resolve("owner.probe-green_01");
         String synthetic = java.util.UUID.randomUUID().toString();
         registry.add("translacat.image-translation.local-root", () -> work.resolve("images").toString());
         registry.add("translacat.image-translation.asset-secret", () -> synthetic);
@@ -74,6 +85,7 @@ class ManagedCoreStartupTest {
 
         // 검증
         assertThat(response.statusCode()).isEqualTo(200);
+        verifyReport(app.getBean(DrainReporting.class).status());
         assertThat(app.getBean(VoiceConnectionRegistry.class)).isNotNull();
         var tasks = app.getBean(ScheduledAnnotationBeanPostProcessor.class).getScheduledTasks();
         assertThat(tasks).hasSize(15);
@@ -82,5 +94,27 @@ class ManagedCoreStartupTest {
         assertThat(queries).anyMatch(sql -> sql.toLowerCase(java.util.Locale.ROOT).contains("japanese_dictionary"));
         assertThat(queries).noneMatch(sql -> sql.matches("(?is)\\s*(insert|update|delete|merge|drop|create|alter|truncate)\\b.*"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM japanese_dictionary", Long.class)).isZero();
+    }
+
+    // 서버에 별도 관리 URL을 열지 않고 현재 프로세스만 아는 일회성 확인 번호로 응답을 찾는다.
+    private void verifyReport(Path file) throws Exception {
+        String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
+        Files.writeString(challenge, nonce);
+        var mapper = new ObjectMapper();
+        await().atMost(Duration.ofSeconds(8)).untilAsserted(() -> {
+            assertThat(file).isRegularFile();
+            var report = mapper.readTree(Files.readAllBytes(file));
+            assertThat(report.path("nonce").asText()).isEqualTo(nonce);
+            assertThat(report.path("stable").asBoolean()).isTrue();
+            assertThat(report.path("uptimeMillis").asLong()).isPositive();
+            assertThat(report.at("/counts/ownership").asText()).isEqualTo("ABSENT");
+            assertThat(report.at("/counts/requests").asLong()).isPositive();
+            assertThat(report.at("/counts/activeRequests").asInt(-1)).isZero();
+            assertThat(report.at("/counts/accepted").asLong(-1)).isZero();
+            assertThat(report.path("borrowed").asInt(-1)).isZero();
+            for (String kind : java.util.List.of("AUTH", "DELETION", "TICKET", "VOICE", "NOTES")) {
+                assertThat(report.path("local").path(kind).asBoolean(true)).as(kind).isFalse();
+            }
+        });
     }
 }

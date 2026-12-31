@@ -1,5 +1,7 @@
 package jp.co.translacat.domain.voice.service;
 
+import jp.co.translacat.global.config.LocalDrainState;
+
 import jp.co.translacat.domain.voice.model.VoiceMeetingNotes;
 import jp.co.translacat.global.exception.BusinessException;
 import jp.co.translacat.infrastructure.client.ai.server.voice.VoiceMeetingNotesClient;
@@ -13,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 @RequiredArgsConstructor
-public class VoiceMeetingNotesService {
+public class VoiceMeetingNotesService implements LocalDrainState {
     private final VoiceMeetingNotesSnapshotReader reader;
     private final VoiceMeetingNotesClient client;
     private final Set<Long> inFlight = ConcurrentHashMap.newKeySet();
@@ -60,5 +62,15 @@ public class VoiceMeetingNotesService {
         return new VoiceMeetingNotes.Result(snapshot.finalVersion(), segments.size(), throughOffsetMs,
                 notes.overview(), topics, notes.decisions(), notes.followUps(), notes.openQuestions(),
                 notes.uncertainties());
+    }
+
+    @Override
+    public LocalDrainState.Kind drainKind() {
+        return LocalDrainState.Kind.NOTES;
+    }
+
+    @Override
+    public boolean hasLocalState() {
+        return !inFlight.isEmpty();
     }
 }

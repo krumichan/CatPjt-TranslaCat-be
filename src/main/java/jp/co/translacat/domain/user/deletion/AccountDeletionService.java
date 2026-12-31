@@ -1,5 +1,7 @@
 package jp.co.translacat.domain.user.deletion;
 
+import jp.co.translacat.global.config.LocalDrainState;
+
 import jakarta.persistence.EntityManager;
 import jp.co.translacat.domain.user.auth.AuthException;
 import jp.co.translacat.domain.user.entity.User;
@@ -15,7 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Service
-public class AccountDeletionService {
+public class AccountDeletionService implements LocalDrainState {
     private final AccountDeletionStore store;
     private final AccountDeletionReauthentication reauthentication;
     private final AccountDeletionProperties properties;
@@ -215,4 +217,15 @@ public class AccountDeletionService {
     public record Status(String operationId, String status, Instant requestedAtUtc, Instant completedAtUtc,
             Instant receiptExpiresAtUtc) {}
     private record Window(Instant expires, int count) {}
+
+    @Override
+    public LocalDrainState.Kind drainKind() {
+        return LocalDrainState.Kind.DELETION;
+    }
+
+    @Override
+    public synchronized boolean hasLocalState() {
+        Instant now = Instant.now();
+        return statusAttempts.values().stream().anyMatch(window -> window.expires().isAfter(now));
+    }
 }

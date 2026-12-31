@@ -1,5 +1,7 @@
 package jp.co.translacat.infrastructure.chat.gateway;
 
+import jp.co.translacat.global.config.LocalDrainState;
+
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.web.socket.*;
 import org.springframework.web.socket.handler.AbstractWebSocketHandler;
@@ -16,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class ChatGatewayWebSocketHandler
-        extends AbstractWebSocketHandler implements SubProtocolCapable, DisposableBean {
+        extends AbstractWebSocketHandler implements SubProtocolCapable, DisposableBean, LocalDrainState {
     static final String SERVICE_HEADER = "X-Chat-Service-Authorization";
     static final int MAX_BYTES = 64 * 1024;
     private final ChatGatewayUserAuthenticator users;
@@ -481,5 +483,15 @@ public final class ChatGatewayWebSocketHandler
         public void onError(WebSocket socket, Throwable error) {
             close(bridge, CloseStatus.SERVER_ERROR);
         }
+    }
+
+    @Override
+    public LocalDrainState.Kind drainKind() {
+        return LocalDrainState.Kind.CHAT;
+    }
+
+    @Override
+    public boolean hasLocalState() {
+        return !bridges.isEmpty();
     }
 }

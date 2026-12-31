@@ -1,5 +1,7 @@
 package jp.co.translacat.domain.user.auth;
 
+import jp.co.translacat.global.config.LocalDrainState;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -13,7 +15,7 @@ import java.util.Map;
 
 /** 단일 BE 인스턴스 안에서 비밀번호 검사 횟수를 제한한다. 비밀번호 원문은 받거나 저장하지 않는다. */
 @Component
-public class AuthAttemptLimiter {
+public class AuthAttemptLimiter implements LocalDrainState {
     private static final Duration WINDOW = Duration.ofMinutes(15);
     private static final Duration CLEANUP_INTERVAL = Duration.ofMinutes(1);
     private static final int MAX_ATTEMPTS = 10;
@@ -123,4 +125,16 @@ public class AuthAttemptLimiter {
     }
 
     private record AttemptKey(String purpose, String identity) {}
+
+    @Override
+    public LocalDrainState.Kind drainKind() {
+        return LocalDrainState.Kind.AUTH;
+    }
+
+    @Override
+    public synchronized boolean hasLocalState() {
+        Instant now = clock.instant();
+        Instant cutoff = (now.isBefore(latestObserved) ? latestObserved : now).minus(WINDOW);
+        return attempts.values().stream().anyMatch(values -> !values.isEmpty() && values.getLast().isAfter(cutoff));
+    }
 }

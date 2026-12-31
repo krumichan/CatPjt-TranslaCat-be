@@ -163,7 +163,7 @@ public class AccountDeletionWorker {
                 case "ACCOUNTBOOK" ->
                         (plan != null || bookArchiveOwnership == null || bookArchiveOwnership.prepareReplicaClose(op))
                                 && remote.delete(step, op);
-                case "CHAT", "LL", "DOCUMENT", "WORDBOOK", "WEBTOON", "NOVEL_REMOTE" ->
+                case "CHAT", "LL", "DOCUMENT", "WORDBOOK", "WEBTOON", "CONTENT", "NOVEL_REMOTE" ->
                         remote.delete(step, op);
                 case "BE_DATA" -> personal.clean(op);
                 case "BE_OBJECTS" -> personal.cleanObjects(id);

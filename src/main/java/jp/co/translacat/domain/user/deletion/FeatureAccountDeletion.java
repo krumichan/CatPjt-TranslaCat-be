@@ -62,6 +62,9 @@ class FeatureAccountDeletion {
         if (properties.accountbook() != null) {
             steps.add("ACCOUNTBOOK");
         }
+        if (properties.content() != null) {
+            steps.add("CONTENT");
+        }
         if (novel != null) {
             steps.add("NOVEL_REMOTE");
         }
@@ -92,6 +95,15 @@ class FeatureAccountDeletion {
                     throw AccountDeletionRemoteClients.unavailable();
                 }
             }
+            // 번역 접수가 꺼져 있어도 Content에 데이터가 남으면 삭제 경로의 준비 여부를 확인한다.
+            if (properties.content() != null) {
+                JsonNode response = body(send(properties.content(),
+                        "/internal/v1/content/account-deletion/capability", "GET", "X-API-KEY", null), 200);
+                if (!response.path("ready").isBoolean() || !response.path("ready").booleanValue()
+                        || !"content-account-deletion-v1".equals(response.path("version").textValue())) {
+                    throw AccountDeletionRemoteClients.unavailable();
+                }
+            }
             if (novel != null && send(novel, "/healthz", "GET", null, null).statusCode() != 204) {
                 throw AccountDeletionRemoteClients.unavailable();
             }
@@ -110,6 +122,7 @@ class FeatureAccountDeletion {
                         "DELETE", "Authorization", null).statusCode() == 204;
                 case "WEBTOON" -> deleteWebtoon(operation);
                 case "ACCOUNTBOOK" -> deleteAccountbook(operation);
+                case "CONTENT" -> deleteContent(operation);
                 case "NOVEL_REMOTE" -> deleteNovel(operation);
                 default -> false;
             };
@@ -183,6 +196,25 @@ class FeatureAccountDeletion {
         requireMatchingWebtoonAck(body, operation);
         return "COMPLETED".equals(body.path("status").textValue())
                 && body.path("complete").isBoolean() && body.path("complete").booleanValue();
+    }
+
+    // 동일 작업 번호와 접수 시각으로만 재요청한다. 다른 사용자 또는 지연된 이전 작업의 응답은 거부한다.
+    private boolean deleteContent(AccountDeletionStore.Operation operation) throws IOException {
+        if (properties.content() == null) {
+            return false;
+        }
+        var payload = Map.of("operationId", operation.operationId(),
+                "requestedAtUtc", operation.requestedAtUtc().toString());
+        var result = body(send(properties.content(), "/internal/v1/content/owners/" + operation.userId(),
+                "DELETE", "X-API-KEY", payload), 200);
+
+        // 진행 중이면 같은 단계의 임대만 해제하고, 실제 회수와 삭제가 끝난 뒤에만 완료한다.
+        var owner = result.path("ownerId");
+        if (!owner.isIntegralNumber() || !owner.canConvertToLong() || owner.longValue() != operation.userId()
+                || !operation.operationId().equals(result.path("operationId").textValue())) {
+            throw AccountDeletionRemoteClients.unavailable();
+        }
+        return "COMPLETED".equals(result.path("status").textValue());
     }
 
     // 다른 사용자나 요청의 응답은 완료 근거가 될 수 없다.

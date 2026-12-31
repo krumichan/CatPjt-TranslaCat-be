@@ -38,8 +38,8 @@ public class FeatureSessionController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).cacheControl(CacheControl.noStore()).build();
         }
 
-        // 문서는 소유자 ID만 읽고 가계부는 기존 관리자·일반 사용자를 구분한다.
-        if (keys.isDocument(callerKey)) {
+        // 문서와 Content는 소유자 ID만 받고, 가계부 권한은 인증 주체로부터 계산한다.
+        if (keys.isDocument(callerKey) || keys.isContent(callerKey)) {
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new SessionIdentity(principal.getId()));
         }
         if (keys.isAccountbook(callerKey)) {

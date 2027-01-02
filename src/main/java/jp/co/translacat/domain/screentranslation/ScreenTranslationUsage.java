@@ -25,19 +25,27 @@ class ScreenTranslationUsage {
     private final TransactionTemplate tx;
     private final int characterLimit;
     private final int requestLimit;
+    private final boolean unlimited;
 
-    // 원문과 결과를 기록하지 않는다. 운영 한도가 미설정이면 유료 요청을 열지 않는다.
+    // 관리자 전용 명시 설정에서만 월 한도를 해제한다. 일반 계정에 잘못 적용한 구성은 기동 전에 거부한다.
     ScreenTranslationUsage(JdbcTemplate jdbc, AccountDataLifecycleAccess accounts, PlatformTransactionManager manager,
             @Value("${translacat.screen-ai.monthly-characters:0}") int characterLimit,
-            @Value("${translacat.screen-ai.monthly-requests:0}") int requestLimit) {
+            @Value("${translacat.screen-ai.monthly-requests:0}") int requestLimit,
+            @Value("${translacat.screen-ai.admin-only:true}") boolean adminOnly,
+            @Value("${translacat.screen-ai.admin-unlimited:false}") boolean unlimited) {
+        if (unlimited && !adminOnly) {
+            throw new IllegalStateException("Unlimited screen AI requires admin-only access");
+        }
+
+        this.unlimited = unlimited;
         this.jdbc = jdbc;
         this.accounts = accounts;
         this.tx = new TransactionTemplate(manager);
-        this.characterLimit = Math.max(0, characterLimit);
-        this.requestLimit = Math.max(0, requestLimit);
+        this.characterLimit = unlimited ? 0 : Math.max(0, characterLimit);
+        this.requestLimit = unlimited ? 0 : Math.max(0, requestLimit);
     }
 
-    record Usage(boolean enabled, String month, int characterLimit, long used, long reserved,
+    record Usage(boolean enabled, boolean unlimited, String month, int characterLimit, long used, long reserved,
             long remaining, int requestLimit, long attempts, Instant resetsAt) {
     }
 
@@ -46,7 +54,7 @@ class ScreenTranslationUsage {
         YearMonth month = YearMonth.from(now.atZone(ZONE));
         Instant reset = month.plusMonths(1).atDay(1).atStartOfDay(ZONE).toInstant();
         if (!enabled()) {
-            return new Usage(false, month.toString(), characterLimit, 0, 0, 0, requestLimit, 0, reset);
+            return new Usage(false, false, month.toString(), characterLimit, 0, 0, 0, requestLimit, 0, reset);
         }
 
         // 요청 횟수는 실패까지 포함한다. 글자 수는 확정한 번역과 아직 진행 중인 예약을 분리한다.
@@ -59,7 +67,7 @@ class ScreenTranslationUsage {
                 """, (row, index) -> {
             long used = row.getLong("used_chars");
             long pending = row.getLong("reserved_chars");
-            return new Usage(true, month.toString(), characterLimit, used, pending,
+            return new Usage(true, unlimited, month.toString(), characterLimit, used, pending,
                     Math.max(0, characterLimit - used - pending), requestLimit, row.getLong("attempts"), reset);
         }, now.toEpochMilli() - MINUTE, owner, start, reset.toEpochMilli());
     }
@@ -72,7 +80,7 @@ class ScreenTranslationUsage {
     }
 
     private boolean enabled() {
-        return characterLimit > 0 && requestLimit > 0;
+        return unlimited || (characterLimit > 0 && requestLimit > 0);
     }
 
     // 읽기 직전에도 계정 상태를 확인한다. 조회 자체는 시도 횟수에 포함되지 않는다.
@@ -110,10 +118,12 @@ class ScreenTranslationUsage {
                 return recent;
             }, owner, started - MINUTE);
 
-            // 잠금 획득 후의 최신 합계와 비교하고 호출 직전의 입력 글자 수를 예약한다.
-            Usage usage = snapshot(owner, now);
-            if (usage.remaining() < characters || usage.attempts() >= requestLimit) {
-                throw new ScreenProblem(HttpStatus.TOO_MANY_REQUESTS, "MONTHLY_LIMIT");
+            // 월 한도가 없는 관리자도 같은 잠금, 중복 검사, 분당 제한과 사용량 정산을 거친다.
+            if (!unlimited) {
+                Usage usage = snapshot(owner, now);
+                if (usage.remaining() < characters || usage.attempts() >= requestLimit) {
+                    throw new ScreenProblem(HttpStatus.TOO_MANY_REQUESTS, "MONTHLY_LIMIT");
+                }
             }
             jdbc.update("""
                     insert into screen_translation_usage(owner_id, request_id, started_ms, requested_chars)

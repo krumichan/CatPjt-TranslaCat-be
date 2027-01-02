@@ -74,7 +74,7 @@ class ScreenTranslationTest {
         // 카메라 OCR 테이블 없이도 별도 사용량이 동작해야 한다.
         manager = new DataSourceTransactionManager(ds);
         accounts = new AccountDataLifecycleAccess(jdbc);
-        usage = new ScreenTranslationUsage(jdbc, accounts, manager, 8, 3);
+        usage = new ScreenTranslationUsage(jdbc, accounts, manager, 8, 3, true, false);
         ai = mock(ScreenAiClient.class);
         http = MockMvcBuilders.standaloneSetup(new ScreenTranslationController(usage, ai, users, true))
                 .setControllerAdvice(new ScreenErrors())
@@ -193,8 +193,8 @@ class ScreenTranslationTest {
     @Test
     void limitsAreEnforcedBeforeUpstream() throws Exception {
         // 준비
-        var disabled = new ScreenTranslationUsage(jdbc, accounts, manager, 0, 0);
-        var one = new ScreenTranslationUsage(jdbc, accounts, manager, 8, 1);
+        var disabled = new ScreenTranslationUsage(jdbc, accounts, manager, 0, 0, true, false);
+        var one = new ScreenTranslationUsage(jdbc, accounts, manager, 8, 1, true, false);
         UUID previous = UUID.randomUUID();
 
         // 실행·검증
@@ -208,6 +208,55 @@ class ScreenTranslationTest {
                 .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.body.errorCode").value("MONTHLY_LIMIT"));
         jdbc.update("update `user` set account_state='DELETION_PENDING' where id=1");
         http.perform(get(ROOT + "/usage")).andExpect(status().isForbidden());
+        verifyNoInteractions(ai);
+    }
+
+    // 명시한 관리자는 월 한도를 넘겨도 사용량을 계속 기록하고 같은 요청의 재전송은 거부한다.
+    @Test
+    void unlimitedAdminStillAccountsAndThrottles() {
+        var free = new ScreenTranslationUsage(jdbc, accounts, manager, 1, 1, true, true);
+        free.reserve(1L, id, 4);
+        free.finish(1L, id, 4);
+
+        assertThatThrownBy(() -> free.reserve(1L, id, 4)).hasMessage("DUPLICATE_REQUEST");
+        for (int count = 1; count < 30; count++) {
+            UUID request = UUID.randomUUID();
+            free.reserve(1L, request, 4);
+            free.finish(1L, request, 4);
+        }
+
+        var current = free.current(1L);
+        assertThat(current.enabled()).isTrue();
+        assertThat(current.unlimited()).isTrue();
+        assertThat(current.attempts()).isEqualTo(30L);
+        assertThat(current.used()).isEqualTo(120L);
+        assertThatThrownBy(() -> free.reserve(1L, UUID.randomUUID(), 1)).hasMessage("RATE_LIMITED");
+    }
+
+    // 한도를 해제한 채 회원에게 공개하는 설정은 유료 호출 전에 거부한다.
+    @Test
+    void rejectsPublicUnlimitedConfiguration() {
+        assertThatThrownBy(() -> new ScreenTranslationUsage(jdbc, accounts, manager, 0, 0, false, true))
+                .isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(ai);
+    }
+
+    // 이전에 발급된 관리자의 세션도 권한을 회수하면 무제한 사용량을 조회하거나 요청할 수 없다.
+    @Test
+    void unlimitedAdminRechecksPermission() throws Exception {
+        var free = new ScreenTranslationUsage(jdbc, accounts, manager, 0, 0, true, true);
+        var api = MockMvcBuilders.standaloneSetup(new ScreenTranslationController(free, ai, users, true))
+                .setControllerAdvice(new ScreenErrors())
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
+
+        api.perform(get(ROOT + "/usage")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.body.unlimited").value(true))
+                .andExpect(jsonPath("$.body.enabled").value(true));
+        when(member.getAuthority()).thenReturn(Role.USER);
+
+        api.perform(get(ROOT + "/usage")).andExpect(status().isForbidden());
+        api.perform(post(PATH).contentType("application/json").content(request())).andExpect(status().isForbidden());
+        assertThat(free.current(1L).attempts()).isZero();
         verifyNoInteractions(ai);
     }
 

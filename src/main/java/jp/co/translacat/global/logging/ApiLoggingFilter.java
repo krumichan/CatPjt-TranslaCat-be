@@ -36,6 +36,7 @@ public class ApiLoggingFilter extends OncePerRequestFilter {
         if (redactionLabel != null) {
             // 민감 경로는 본문과 함께 인증 주체의 원문도 로그에서 제외한다.
             String loggedUri = switch (redactionLabel) {
+                case "SCREEN_TRANSLATION_REDACTED" -> "/api/v1/screen-translation/[REDACTED]";
                 case "CAMERA_TRANSLATION_REDACTED" -> "/api/v1/image-translation/[REDACTED]";
                 case "PUSH_INSTALLATION_REDACTED" -> "/api/v1/users/me/push-installations/[REDACTED]";
                 case "PUSH_INTERNAL_REDACTED" -> "/internal/v1/chat/push/[REDACTED]";
@@ -117,6 +118,12 @@ public class ApiLoggingFilter extends OncePerRequestFilter {
     }
 
     private String sensitiveBodyLabel(String uri) {
+        // 지정 영역 원문, 번역 결과와 관리자 모델 세대는 로깅 래퍼에도 보관하지 않는다.
+        if (uri != null && (uri.startsWith("/api/v1/screen-translation/")
+                || uri.startsWith("/api/v1/admin/screen-translation/"))) {
+            return "SCREEN_TRANSLATION_REDACTED";
+        }
+
         // 서비스 세션 응답의 계정 ID와 현재 요청의 인증 주체를 기록하지 않는다.
         if ("/internal/v1/auth/session".equals(uri) || "/internal/v1/webtoon/edge-session".equals(uri)) {
             return "FEATURE_SESSION_REDACTED";

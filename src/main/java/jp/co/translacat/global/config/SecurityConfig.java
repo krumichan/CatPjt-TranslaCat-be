@@ -46,7 +46,8 @@ public class SecurityConfig {
     // 카메라 번역과 OCR 작업에 공개 계약의 인증 응답을 적용한다.
     private static RequestMatcher cameraTranslationRequests() {
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
-        return new OrRequestMatcher(paths.matcher("/api/v1/image-translation/translations"),
+        return new OrRequestMatcher(paths.matcher("/api/v1/screen-translation/**"),
+                paths.matcher("/api/v1/image-translation/translations"),
                 paths.matcher("/api/v1/image-translation/ocr-jobs/**"));
     }
 

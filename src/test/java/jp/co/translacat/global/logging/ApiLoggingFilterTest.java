@@ -21,8 +21,11 @@ class ApiLoggingFilterTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.
     ValueSource(strings = {"/api/v1/language-learning/web-ai/plans/plan-1/connection",
-                        "/api/v1/language-learning/web-ai/external/results"})
-    void webAiTokensAndOriginalFeedbackAreNeverLoggedOrBuffered(String path) throws Exception {
+                        "/api/v1/language-learning/web-ai/external/results",
+                        "/api/v1/screen-translation/usage", "/api/v1/screen-translation/translations",
+                        "/api/v1/admin/screen-translation/load", "/api/v1/admin/screen-translation/translations",
+                        "/api/v1/admin/screen-translation/unload"})
+    void privateAiDataAreNeverLoggedOrBuffered(String path) throws Exception {
         // 준비
         var request = new MockHttpServletRequest("POST", path);
         request.setContentType(MediaType.APPLICATION_JSON_VALUE);
@@ -54,7 +57,7 @@ class ApiLoggingFilterTest {
                               .map(ILoggingEvent::getFormattedMessage)
                               .collect(java.util.stream.Collectors.joining("\n"));
         assertThat(logs)
-                .contains("WEB_AI_REDACTED")
+                .contains(path.contains("/screen-translation/") ? "SCREEN_TRANSLATION_REDACTED" : "WEB_AI_REDACTED")
                 .doesNotContain("synthetic-feedback-secret", "synthetic-capability-secret");
         assertThat(response.getContentAsString()).contains("synthetic-capability-secret");
     }
